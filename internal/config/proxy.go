@@ -12,12 +12,6 @@ import (
 	"time"
 )
 
-// DefaultProxyTestTarget is the endpoint used by the proxy connectivity check
-// when the system settings do not name one. It is a 204 endpoint, so a
-// successful test proves the tunnel works end to end without depending on the
-// content of any real website.
-const DefaultProxyTestTarget = "https://www.google.com/generate_204"
-
 // SystemProxyConfig is the process-wide upstream proxy owned by the workspace
 // (projects.yaml). A subscription refresh uses it only after the direct attempt
 // and the project's own proxy entry have both failed — for example when the
@@ -26,9 +20,8 @@ const DefaultProxyTestTarget = "https://www.google.com/generate_204"
 type SystemProxyConfig struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	URL     string `yaml:"url,omitempty" json:"url,omitempty"`
-	// TestTarget is the destination the connectivity check dials through the
-	// proxy. Empty means the built-in default.
-	TestTarget string `yaml:"test_target,omitempty" json:"test_target,omitempty"`
+	// LegacyTestTarget accepts the previous spelling of latency_test.target.
+	LegacyTestTarget *string `yaml:"test_target,omitempty" json:"test_target,omitempty"`
 }
 
 // EffectiveURL returns the configured proxy URL, or an empty string when the
@@ -38,15 +31,6 @@ func (p SystemProxyConfig) EffectiveURL() string {
 		return ""
 	}
 	return strings.TrimSpace(p.URL)
-}
-
-// EffectiveTestTarget returns the connectivity-check destination, falling back
-// to the built-in default.
-func (p SystemProxyConfig) EffectiveTestTarget() string {
-	if target := strings.TrimSpace(p.TestTarget); target != "" {
-		return target
-	}
-	return DefaultProxyTestTarget
 }
 
 // ValidateProxyURL accepts an http/https/socks5 proxy address that carries an
@@ -131,7 +115,7 @@ func TestProxyConnectivity(ctx context.Context, proxyURL, target string, timeout
 	}
 	target = strings.TrimSpace(target)
 	if target == "" {
-		target = DefaultProxyTestTarget
+		target = DefaultProbeTarget
 	}
 	result.Target = target
 	if timeout <= 0 {

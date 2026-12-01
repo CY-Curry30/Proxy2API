@@ -84,18 +84,21 @@ type Options struct {
 
 // MemberMeta carries optional descriptive information for monitoring UI.
 type MemberMeta struct {
-	ID              string
-	Order           int
-	Name            string
-	URI             string
-	Source          string
-	Username        string
-	Password        string
-	Mode            string
-	ListenAddress   string
-	Port            uint16
-	SubscriptionURL string
-	Suppressed      bool
+	RouteFingerprint string
+	UpstreamName     string
+	TCPOnly          bool
+	ID               string
+	Order            int
+	Name             string
+	URI              string
+	Source           string
+	Username         string
+	Password         string
+	Mode             string
+	ListenAddress    string
+	Port             uint16
+	SubscriptionURL  string
+	Suppressed       bool
 	// Quarantined mirrors the project's manual quarantine ("小黑屋") state for
 	// this member. It is never derived from failures.
 	Quarantined    bool
@@ -295,21 +298,23 @@ func (p *poolOutbound) registerMembersLocked() {
 	for _, member := range p.members {
 		meta := p.options.Metadata[member.tag]
 		info := monitor.NodeInfo{
-			ID:              meta.ID,
-			Order:           meta.Order,
-			Tag:             member.tag,
-			Name:            meta.Name,
-			URI:             meta.URI,
-			Mode:            meta.Mode,
-			ListenAddress:   meta.ListenAddress,
-			Port:            meta.Port,
-			SubscriptionURL: meta.SubscriptionURL,
-			Source:          meta.Source,
-			Username:        meta.Username,
-			Password:        meta.Password,
-			Suppressed:      meta.Suppressed,
-			Quarantined:     meta.Quarantined,
-			MaxConnections:  normalizedCapacity(meta.MaxConnections),
+			RouteFingerprint: meta.RouteFingerprint,
+			UpstreamName:     meta.UpstreamName,
+			ID:               meta.ID,
+			Order:            meta.Order,
+			Tag:              member.tag,
+			Name:             meta.Name,
+			URI:              meta.URI,
+			Mode:             meta.Mode,
+			ListenAddress:    meta.ListenAddress,
+			Port:             meta.Port,
+			SubscriptionURL:  meta.SubscriptionURL,
+			Source:           meta.Source,
+			Username:         meta.Username,
+			Password:         meta.Password,
+			Suppressed:       meta.Suppressed,
+			Quarantined:      meta.Quarantined,
+			MaxConnections:   normalizedCapacity(meta.MaxConnections),
 		}
 		entry := p.monitor.Register(info)
 		if entry == nil {
@@ -530,7 +535,7 @@ func (p *poolOutbound) acquireMember(network string, tried map[string]bool, stic
 		p.lastUsedMu.RLock()
 		fallback := p.lastUsedMember
 		p.lastUsedMu.RUnlock()
-		if usableFallback(fallback) && common.Contains(fallback.outbound.Network(), network) {
+		if usableFallback(fallback) && common.Contains(fallback.outbound.Network(), network) && !(network == N.NetworkUDP && p.options.Metadata[fallback.tag].TCPOnly) {
 			if lease := fallback.shared.reserve(fallback, false, false, true, now); lease != nil {
 				p.logger.Warn("无健康节点，限流试探最后成功节点: ", fallback.tag)
 				return lease, nil
@@ -594,6 +599,9 @@ func (p *poolOutbound) availableMembersLocked(now time.Time, network string, buf
 			if member.entry.Suppressed() || !member.entry.Healthy() {
 				continue
 			}
+		}
+		if network == N.NetworkUDP && p.options.Metadata[member.tag].TCPOnly {
+			continue
 		}
 		if network != "" && !common.Contains(member.outbound.Network(), network) {
 			continue

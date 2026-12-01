@@ -33,6 +33,8 @@ type Config struct {
 	ExternalIP       string // 外部 IP 地址，用于导出时替换 0.0.0.0
 	SkipCertVerify   bool   // 全局跳过 SSL 证书验证
 	ProbeCoordinator *ProbeCoordinator
+	// CatalogProbes resolves multi-project diagnostics once per catalog rebuild.
+	CatalogProbes    func() CatalogProbeResolver
 	ProbeOwner       string // process-wide probe coordinator owner identity
 	ProbeConcurrency int    // 并发探测线程数（批量探测与周期健康检查共用）
 	StickyNode       string // 粘性入口指定节点；空值默认选择最低延迟节点
@@ -44,19 +46,21 @@ type Config struct {
 
 // NodeInfo is static metadata about a proxy entry.
 type NodeInfo struct {
-	ID              string `json:"id"`
-	Order           int    `json:"-"`
-	Tag             string `json:"tag"`
-	Name            string `json:"name"`
-	URI             string `json:"uri"`
-	Mode            string `json:"mode"`
-	ListenAddress   string `json:"listen_address,omitempty"`
-	Port            uint16 `json:"port,omitempty"`
-	Username        string `json:"-"`
-	Password        string `json:"-"`
-	SubscriptionURL string `json:"-"`
-	Source          string `json:"-"`
-	Suppressed      bool   `json:"-"`
+	RouteFingerprint string `json:"route_fingerprint,omitempty"`
+	UpstreamName     string `json:"upstream_name,omitempty"`
+	ID               string `json:"id"`
+	Order            int    `json:"-"`
+	Tag              string `json:"tag"`
+	Name             string `json:"name"`
+	URI              string `json:"uri"`
+	Mode             string `json:"mode"`
+	ListenAddress    string `json:"listen_address,omitempty"`
+	Port             uint16 `json:"port,omitempty"`
+	Username         string `json:"-"`
+	Password         string `json:"-"`
+	SubscriptionURL  string `json:"-"`
+	Source           string `json:"-"`
+	Suppressed       bool   `json:"-"`
 	// Quarantined marks a node the operator manually moved into the project's
 	// "小黑屋". It is applied from the project config on every reload and is
 	// never set automatically. Snapshot re-exposes it as `quarantined`.
@@ -79,6 +83,7 @@ const probeTimeoutParts = 6
 // Snapshot is a runtime view of a proxy node.
 type Snapshot struct {
 	NodeInfo
+	ProjectProbe bool   `json:"project_probe,omitempty"`
 	IP           string `json:"ip,omitempty"`
 	Region       string `json:"region,omitempty"`
 	Country      string `json:"country,omitempty"`
@@ -137,6 +142,8 @@ type probeFunc func(ctx context.Context, report func(ProbeResult)) (ProbeResult,
 // because the location lookup is no longer part of the health check: it is
 // refreshed on demand instead of on every probe round.
 type traceFunc func(ctx context.Context) (ProbeResult, error)
+type CatalogProbe func(ctx context.Context, trace bool) (ProbeResult, error)
+type CatalogProbeResolver func(NodeInfo) CatalogProbe
 type releaseFunc func()
 
 type EntryHandle struct {
@@ -144,6 +151,7 @@ type EntryHandle struct {
 }
 
 type entry struct {
+	catalogProbe      CatalogProbe
 	info              NodeInfo
 	usage             *state.UsageCounter
 	ip                string
@@ -219,6 +227,7 @@ type Manager struct {
 	probeCallbackWG    sync.WaitGroup
 	probeCallbacksOff  bool
 	probeSubscriptions map[string]func()
+	catalogProbes      CatalogProbeResolver
 
 	// Sweep progress for the WebUI. probeSweepActive is 1 while probeAllNodes
 	// runs; the counters let the dashboard show a live "初始化探测中 3200/8363".
@@ -353,6 +362,9 @@ func NewManager(cfg Config) (*Manager, error) {
 		stateStore:         cfg.StateStore,
 		restoredNodes:      make(map[string]state.NodeRecord),
 		usage:              state.NewUsageTracker(nil),
+	}
+	if cfg.CatalogProbes != nil {
+		m.catalogProbes = cfg.CatalogProbes()
 	}
 	if cfg.StateStore != nil {
 		m.usage = cfg.StateStore.UsageTracker()
@@ -781,7 +793,7 @@ launchProbes:
 
 			availabilityEpoch := entry.currentAvailabilityEpoch()
 			result, err := m.executeNodeProbe(ctx, entry, probe, false)
-			if errors.Is(ctx.Err(), context.Canceled) {
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 				return
 			}
 
@@ -863,7 +875,10 @@ func (m *Manager) Register(info NodeInfo) *EntryHandle {
 			store:       m.stateStore,
 			usage:       usage,
 		}
-		if restored, found := m.restoredNodes[info.ID]; found {
+		if m.catalogProbes != nil {
+			e.catalogProbe = m.catalogProbes(info)
+		}
+		if restored, found := m.restoredNodes[info.ID]; found && restored.RouteFingerprint == info.RouteFingerprint {
 			e.restore(restored)
 			m.recoveredCount.Add(1)
 		}
@@ -894,7 +909,12 @@ func (m *Manager) Register(info NodeInfo) *EntryHandle {
 // ClearNodes removes all registered nodes. Call before re-registering
 // during a config reload so stale entries don't persist in the dashboard.
 func (m *Manager) ClearNodes() {
+	var routes CatalogProbeResolver
+	if m.cfg.CatalogProbes != nil {
+		routes = m.cfg.CatalogProbes()
+	}
 	m.mu.Lock()
+	m.catalogProbes = routes
 	records := make([]state.NodeRecord, 0, len(m.nodes))
 	for _, e := range m.nodes {
 		e.mu.Lock()
@@ -1030,6 +1050,16 @@ func (m *Manager) Probe(ctx context.Context, tag string) (time.Duration, error) 
 // ProbeWithResult triggers a manual health check and returns both latency and
 // display-only metadata probe details.
 func (m *Manager) ProbeWithResult(ctx context.Context, tag string) (ProbeResult, error) {
+	return m.probeWithResult(ctx, tag, true)
+}
+
+// ProbeConnectivity checks health without consuming the remaining deadline on
+// a location lookup while other project routes still need to be checked.
+func (m *Manager) ProbeConnectivity(ctx context.Context, tag string) (ProbeResult, error) {
+	return m.probeWithResult(ctx, tag, false)
+}
+
+func (m *Manager) probeWithResult(ctx context.Context, tag string, location bool) (ProbeResult, error) {
 	e, err := m.entry(tag)
 	if err != nil {
 		return ProbeResult{}, err
@@ -1047,14 +1077,16 @@ func (m *Manager) ProbeWithResult(ctx context.Context, tag string) (ProbeResult,
 
 	availabilityEpoch := e.currentAvailabilityEpoch()
 	result, err := m.executeNodeProbe(ctx, e, probe, true)
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return result, err
 	}
 
 	e.applyProbeResult(result, err, availabilityEpoch)
 	// Commit health before any location lookup. A slow/failed Trace must never
 	// turn a successful generate_204 result into a node failure.
-	result = m.refreshMissingLocation(ctx, e, result)
+	if location {
+		result = m.refreshMissingLocation(ctx, e, result)
+	}
 	return result, err
 }
 
@@ -1089,6 +1121,9 @@ func (m *Manager) runTrace(ctx context.Context, e *entry, onlyMissing bool) (Pro
 	e.mu.RLock()
 	trace := e.trace
 	suppressed := e.suppressed
+	if e.catalogProbe != nil {
+		trace = func(ctx context.Context) (ProbeResult, error) { return e.catalogProbe(ctx, true) }
+	}
 	missing := strings.TrimSpace(e.ip) == "" || strings.TrimSpace(e.region) == ""
 	e.mu.RUnlock()
 	if onlyMissing && !missing {
@@ -1171,6 +1206,9 @@ func executeProbe(ctx context.Context, probe probeFunc, onProgress func(ProbeRes
 	var progressMu sync.Mutex
 	var latest ProbeResult
 	report := func(update ProbeResult) {
+		if ctx.Err() != nil {
+			return
+		}
 		progressMu.Lock()
 		latest = mergeProbeResult(latest, update)
 		snapshot := latest
@@ -1204,6 +1242,9 @@ func executeProbe(ctx context.Context, probe probeFunc, onProgress func(ProbeRes
 // one is configured. Availability, blacklist and failure counters remain
 // project-local; only the expensive network check is shared.
 func (m *Manager) executeNodeProbe(ctx context.Context, e *entry, probe probeFunc, force bool) (ProbeResult, error) {
+	if e.catalogProbe != nil {
+		return e.catalogProbe(ctx, false)
+	}
 	if m.probeCoordinator == nil {
 		return executeProbe(ctx, probe, e.applyProbeProgress)
 	}
@@ -1220,17 +1261,18 @@ func (m *Manager) executeNodeProbe(ctx context.Context, e *entry, probe probeFun
 func (m *Manager) probeCacheKey(e *entry) string {
 	e.mu.RLock()
 	id := e.info.ID
+	routeFingerprint := e.info.RouteFingerprint
 	if id == "" {
 		id = e.info.URI
 	}
 	e.mu.RUnlock()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s\x00%t\x00%t\x00%d", id, m.probeDst.AddrString(), m.probeDst.Port, m.probeHost, m.probePath, m.probeTLS, m.probeTLSInsecure, m.probeTimeout)
+	return fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s\x00%t\x00%t\x00%d", id+"\x00"+routeFingerprint, m.probeDst.AddrString(), m.probeDst.Port, m.probeHost, m.probePath, m.probeTLS, m.probeTLSInsecure, m.probeTimeout)
 }
 
 func (m *Manager) subscribeProbeEntry(e *entry) {
-	if m.probeCoordinator == nil || m.probeOwner == "" || e == nil {
+	if m.probeCoordinator == nil || m.probeOwner == "" || e == nil || e.catalogProbe != nil {
 		return
 	}
 	key := m.probeCacheKey(e)
@@ -1436,6 +1478,7 @@ func (e *entry) snapshot() Snapshot {
 
 	return Snapshot{
 		NodeInfo:           e.info,
+		ProjectProbe:       e.catalogProbe != nil,
 		IP:                 e.ip,
 		Region:             e.region,
 		Country:            e.country,
@@ -1526,7 +1569,8 @@ func (e *entry) stateRecordLocked() state.NodeRecord {
 	}
 	return state.NodeRecord{
 		ID: e.info.ID, Name: e.info.Name, URI: e.info.URI,
-		Source: e.info.Source, SubscriptionURL: e.info.SubscriptionURL,
+		RouteFingerprint: e.info.RouteFingerprint,
+		Source:           e.info.Source, SubscriptionURL: e.info.SubscriptionURL,
 		Port: e.info.Port, Username: e.info.Username, Password: e.info.Password,
 		Disabled: e.suppressed, Order: e.info.Order, Active: true,
 		IP: e.ip, Region: e.region, Country: e.country,
@@ -2087,4 +2131,29 @@ func (h *EntryHandle) SetCircuitState(failures int, recovering bool, consecutive
 	h.ref.circuitFailures, h.ref.recovering = failures, recovering
 	h.ref.consecutiveFails = consecutive
 	h.ref.persistLocked(false)
+}
+
+// HasCatalogProbes reports whether project membership affects catalog probes.
+func (m *Manager) HasCatalogProbes() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.catalogProbes != nil
+}
+
+// TagForRoute finds the active member without copying every node's monitoring history.
+func (m *Manager) TagForRoute(id, preferred, fingerprint string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	matches := func(e *entry) bool {
+		return e != nil && e.info.ID == id && e.info.RouteFingerprint == fingerprint
+	}
+	if matches(m.nodes[preferred]) {
+		return preferred
+	}
+	for tag, e := range m.nodes {
+		if matches(e) {
+			return tag
+		}
+	}
+	return ""
 }

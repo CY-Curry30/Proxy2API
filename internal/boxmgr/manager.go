@@ -76,7 +76,8 @@ func WithAutomaticHealthChecks(enabled bool) Option {
 
 // Manager owns the lifecycle of the active sing-box instance.
 type Manager struct {
-	mu sync.RWMutex
+	mu       sync.RWMutex
+	reloadMu sync.Mutex
 
 	currentBox    *box.Box
 	monitorMgr    *monitor.Manager
@@ -416,6 +417,9 @@ func (m *Manager) rollbackToOldConfig(ctx context.Context, oldCfg *config.Config
 }
 
 func (m *Manager) validateConfig(cfg *config.Config) error {
+	if err := builder.ValidateUpstreams(cfg); err != nil {
+		return err
+	}
 	if m.configValidator == nil {
 		return nil
 	}
@@ -480,7 +484,8 @@ func (m *Manager) persistActiveNodeCatalog(cfg *config.Config) error {
 		}
 		records = append(records, state.NodeRecord{
 			ID: snapshot.ID, Name: snapshot.Name, URI: snapshot.URI,
-			Source: snapshot.Source, SubscriptionURL: snapshot.SubscriptionURL,
+			RouteFingerprint: snapshot.RouteFingerprint,
+			Source:           snapshot.Source, SubscriptionURL: snapshot.SubscriptionURL,
 			Port: snapshot.Port, Username: snapshot.Username, Password: snapshot.Password,
 			Disabled: snapshot.Suppressed, Order: snapshot.Order, Active: true,
 			IP: snapshot.IP, Region: snapshot.Region, Country: snapshot.Country,
@@ -592,8 +597,17 @@ func (m *Manager) createBox(ctx context.Context, cfg *config.Config) (*box.Box, 
 		}
 
 		badTag := opts.Outbounds[idx].Tag
+		// Preserve recovery for unrelated nodes. Removing an outbound that
+		// participates in a mandatory detour would change the requested path.
+		for _, ob := range opts.Outbounds {
+			if dialer, ok := ob.Options.(option.DialerOptionsWrapper); ok {
+				detour := dialer.TakeDialerOptions().Detour
+				if detour != "" && (ob.Tag == badTag || detour == badTag) {
+					return nil, fmt.Errorf("链式代理核心初始化失败: %w", err)
+				}
+			}
+		}
 		log.Printf("⚠️  出站 %q 未通过 sing-box 验证: %v（将移除并重试）", badTag, err)
-
 		// Remove the offending outbound
 		opts.Outbounds = append(opts.Outbounds[:idx], opts.Outbounds[idx+1:]...)
 
@@ -998,8 +1012,12 @@ func (m *Manager) UpdateNode(ctx context.Context, name string, node config.NodeC
 		return config.NodeConfig{}, err
 	}
 
-	// Preserve the original source
+	// Keep subscription ownership when the edit form supplies only the name and URI.
 	normalized.Source = cfg.Nodes[idx].Source
+	normalized.SubscriptionURL = cfg.Nodes[idx].SubscriptionURL
+	if normalized.NodeKey() == cfg.Nodes[idx].NodeKey() {
+		normalized.StateKey = cfg.Nodes[idx].StateKey
+	}
 
 	prev := cfg.Nodes[idx]
 	cfg.Nodes[idx] = normalized
@@ -1080,15 +1098,7 @@ func (m *Manager) TriggerReload(ctx context.Context) error {
 		}
 	}
 
-	m.mu.RLock()
-	cfgCopy := m.copyConfigLocked()
-	portMap := m.cfg.BuildPortMap() // Preserve existing port assignments
-	m.mu.RUnlock()
-
-	if cfgCopy == nil {
-		return errConfigUnavailable
-	}
-	return m.ReloadWithPortMap(cfgCopy, portMap)
+	return m.reloadCurrentConfig()
 }
 
 func (m *Manager) deactivateProxyCore(newCfg *config.Config) error {
@@ -1121,8 +1131,34 @@ func (m *Manager) deactivateProxyCore(newCfg *config.Config) error {
 
 // ReloadWithPortMap gracefully switches to a new configuration, preserving port assignments.
 func (m *Manager) ReloadWithPortMap(newCfg *config.Config, portMap map[string]uint16) error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	return m.reloadWithPortMap(newCfg, portMap)
+}
+
+// Take the node snapshot after any in-flight subscription reload.
+func (m *Manager) reloadCurrentConfig() error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	cfg := m.CurrentConfigSnapshot()
+	if cfg == nil {
+		return errors.New("项目配置尚未就绪")
+	}
+	return m.reloadWithPortMap(cfg, cfg.BuildPortMap())
+}
+
+func (m *Manager) reloadWithPortMap(newCfg *config.Config, portMap map[string]uint16) error {
 	if newCfg == nil {
 		return errors.New("新配置不能为空")
+	}
+	// Subscription refreshes may have built their node snapshot before an edit.
+	// Read policy inside the reload lock so an older refresh cannot revert it.
+	if path := newCfg.FilePath(); path != "" {
+		settings, err := config.LoadUpstreams(path)
+		if err != nil {
+			return fmt.Errorf("读取最新前置代理配置失败: %w", err)
+		}
+		newCfg.Upstreams = settings
 	}
 	if len(newCfg.Nodes) == 0 {
 		if err := m.validateConfig(newCfg); err != nil {
@@ -1185,8 +1221,8 @@ func (m *Manager) CurrentPortMap() map[string]uint16 {
 
 // --- Helper functions ---
 
-// portBindErrorRegex matches "listen tcp4 0.0.0.0:24282: bind: address already in use"
-var portBindErrorRegex = regexp.MustCompile(`listen tcp[46]? [^:]+:(\d+): bind: address already in use`)
+// Match address-in-use errors on Unix and Windows, including IPv6 listeners.
+var portBindErrorRegex = regexp.MustCompile(`(?i)listen tcp[46]? (?:\[[^\]]+\]|[^\s:]+):(\d+): bind: (?:address already in use|only one usage of each socket address)`)
 
 // extractPortFromBindError extracts the port number from a bind error message.
 func extractPortFromBindError(err error) uint16 {
@@ -1279,6 +1315,7 @@ func (m *Manager) copyConfigLocked() *config.Config {
 	}
 	cloned := *m.cfg
 	cloned.Nodes = cloneNodes(m.cfg.Nodes)
+	cloned.Upstreams = m.cfg.Upstreams.Clone()
 	// Clone Subscriptions slice to avoid shared backing array issues
 	if len(m.cfg.Subscriptions) > 0 {
 		cloned.Subscriptions = make([]string, len(m.cfg.Subscriptions))

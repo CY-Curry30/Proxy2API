@@ -298,20 +298,100 @@
       outline: none; width: 100%; box-sizing: border-box; transition: border-color 0.2s;
     }
     .setting-input:focus { border-color: var(--primary); }
-    .settings-page { width: min(100%, 1000px); margin: 0 auto; }
-    .settings-form-grid {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+    .settings-page {
+      --settings-pad: clamp(14px, 2.3cqi, 24px);
+      width: min(100%, 1080px); margin-inline: auto; container: settings / inline-size;
     }
-    .settings-form-grid.spaced { margin-top: 12px; }
+    .settings-page [hidden] { display: none !important; }
+    .settings-toolbar { position: sticky; top: 0; z-index: 2; padding-top: 4px; background: var(--bg-base); }
+    .settings-titlebar, .settings-nav-row, .settings-action-row, .console-log-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .settings-titlebar { min-height: 44px; }
+    .settings-titlebar h1 { font-size: clamp(20px, 3cqi, 28px); line-height: 1.3; letter-spacing: -.025em; }
+    .settings-nav-row { margin-top: 10px; border-bottom: 1px solid var(--border); gap: 0 12px; }
+    .settings-tabs { display: inline-flex; gap: 16px; }
+    .settings-tabs button {
+      min-height: 42px; padding: 4px 2px; border: 0; border-bottom: 2px solid transparent;
+      background: none; color: var(--text-muted); font: 550 13px var(--font-ui); cursor: pointer;
+    }
+    .settings-tabs button:hover { color: var(--text-main); }
+    .settings-tabs button[aria-selected="true"] { color: var(--primary); border-color: var(--primary); }
+    .settings-changes { color: var(--text-muted); font-size: 12px; }
+    .settings-changes:not(:empty)::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--warning); vertical-align: 1px; }
+    .settings-view { padding-top: 18px; }
+    .settings-layout, .settings-fields, .settings-stack { display: grid; gap: 16px; min-width: 0; align-content: start; }
+    .settings-layout { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+    .settings-card {
+      min-width: 0; padding: var(--settings-pad); background: var(--bg-panel);
+      border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm);
+    }
+    .settings-card h2 { color: var(--text-main); font-size: 16px; font-weight: 650; line-height: 1.45; }
+    .settings-heading { display: grid; gap: 6px; margin-bottom: 16px; }
+    .settings-note { color: var(--text-muted); font: 12px/1.6 var(--font-ui); overflow-wrap: anywhere; }
+    .settings-note:empty, .settings-changes:empty { display: none; }
+    .settings-network { display: grid; grid-template-rows: auto 1fr; padding: 0; }
+    .settings-network .settings-heading {
+      padding: var(--settings-pad); margin: 0; border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0;
+      background: color-mix(in srgb, var(--primary) 6%, var(--bg-panel));
+    }
+    .settings-network .settings-heading h2 { font-size: 18px; }
+    .settings-network > .settings-fields { align-content: space-between; padding: var(--settings-pad); }
+    .settings-page .form-group { min-width: 0; gap: 7px; }
+    .settings-page .form-group > label, .settings-proxy-toggle, .settings-toggle { color: var(--text-main); font-size: 13px; font-weight: 550; }
+    .settings-page .setting-input { min-width: 0; min-height: 40px; border-radius: 8px; }
+    .settings-page :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .settings-page .btn { justify-content: center; min-height: 36px; border-radius: 8px; }
+    .settings-titlebar .btn-primary { padding-inline: 16px; background: var(--primary-hover); border-color: var(--primary-hover); }
+    .settings-page .btn:disabled { opacity: .6; cursor: default; }
+    .settings-proxy-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 16px; }
+    .settings-proxy-toggle { display: grid; grid-template-rows: auto 40px; align-items: center; gap: 7px; cursor: pointer; }
+    .settings-test, .console-log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+    .settings-test .setting-input { flex: 1 1 170px; }
+    .settings-test .btn { min-height: 40px; }
+    .settings-toggle, .console-log-buttons label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .settings-override { display: flex; justify-content: space-between; gap: 14px; padding: 12px; border-radius: 8px; background: var(--bg-input); }
+    .settings-override span { display: grid; gap: 4px; }
+    .settings-override strong { font-weight: 600; }
+    .settings-number { max-width: 150px; }
+    .settings-log-mode { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, .7fr); gap: 12px; align-items: center; }
+    .settings-log-mode .settings-heading { margin: 0; }
+    .settings-log-files {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) max-content; gap: 14px; align-items: end;
+      border: 0; border-top: 1px solid var(--border); margin: 16px 0 0; padding: 16px 0 0; min-width: 0;
+    }
+    .settings-log-files .settings-toggle { min-height: 40px; }
+    .settings-action-row .settings-heading { flex: 1 1 340px; margin: 0; }
+    .settings-action-row .btn-danger { background: transparent; border-color: color-mix(in srgb, var(--error) 45%, var(--border)); color: color-mix(in srgb, var(--error) 70%, var(--text-main)); }
+    .settings-console { padding: 0; }
+    .console-log-header { padding: var(--settings-pad); }
+    .console-log-actions { max-width: 100%; }
+    .console-log-actions .console-log-search { width: 220px; flex: 1 1 150px; font-family: var(--font-ui); }
+    .console-log-buttons { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .console-log-buttons label { color: var(--text-main); font-size: 13px; }
     .console-log-view {
-      width: 100%; height: min(46vh, 520px); min-height: 320px;
-      padding: 16px; color: var(--text-main); background: var(--bg-input);
-      border: 0; border-top: 1px solid var(--border); box-sizing: border-box;
-      font-family: var(--font-mono); font-size: 12px; line-height: 1.7;
-      resize: vertical; white-space: pre; overflow-x: auto;
+      display: block; width: 100%; height: clamp(210px, 43vh, 500px); min-height: 140px;
+      padding: var(--settings-pad); border: 0; border-top: 1px solid var(--border); border-radius: 0 0 13px 13px;
+      background: #101a2b; color: #d9e5f6; font: 13px/1.7 var(--font-mono); resize: vertical; white-space: pre; overflow-x: auto;
     }
-    @media (max-width: 620px) {
-      .settings-form-grid { grid-template-columns: 1fr; }
+    @container settings (max-width: 720px) {
+      .settings-layout { grid-template-columns: minmax(0, 1fr); }
+      .settings-log-files { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @container settings (max-width: 430px) {
+      .settings-log-mode { grid-template-columns: minmax(0, 1fr); }
+      .settings-tabs { gap: 12px; }
+      .settings-titlebar .btn { padding-inline: 10px; }
+      .settings-layout, .settings-stack { gap: 12px; }
+      .console-log-actions { width: 100%; }
+    }
+    @container settings (max-width: 260px) {
+      .settings-log-files { grid-template-columns: minmax(0, 1fr); }
+      .settings-changes:not(:empty) { flex-basis: 100%; padding-bottom: 4px; }
+      .console-log-header { padding-inline: 10px; }
+      .console-log-buttons { gap: 6px; max-width: 100%; overflow-x: auto; }
+      .console-log-buttons label { gap: 4px; }
+      .console-log-buttons .btn { padding-inline: 6px; }
     }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 
@@ -522,33 +602,10 @@
       background: var(--bg-panel); border: 1px solid var(--border);
       border-radius: 8px; width: 400px; max-height: calc(100vh - 32px); overflow-y: auto; box-shadow: var(--shadow-md);
     }
-    .modal.modal-subscription { width: min(760px, calc(100vw - 32px)); }
     .modal.modal-node { width: min(800px, calc(100vw - 32px)); }
-    .modal.modal-project { width: min(860px, calc(100vw - 32px)); }
     .modal.modal-system-ports { width: min(920px, calc(100vw - 32px)); }
     .project-delete-notice { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
     .project-delete-notice.danger { color: var(--error); }
-    .subscription-url-input {
-      min-height: 52px; padding: 13px 15px; font-size: 14px;
-    }
-    .subscription-url-input, .node-uri-input, .node-import-textarea, .node-import-file {
-      width: 100%; color: var(--text-main); background: var(--bg-input); border: 1px solid var(--border);
-      border-radius: 6px; font-family: var(--font-mono); box-sizing: border-box; outline: none;
-    }
-    .node-uri-input { min-height: 104px; padding: 12px 14px; font-size: 13px; resize: vertical; }
-    .node-import-textarea { min-height: 300px; padding: 14px; font-size: 13px; line-height: 1.55; resize: vertical; }
-    .node-import-file { min-height: 44px; padding: 8px 10px; font-size: 13px; }
-    .subscription-url-input:focus, .node-uri-input:focus, .node-import-textarea:focus, .node-import-file:focus {
-      border-color: var(--primary);
-    }
-    .node-mode-switch { display: flex; gap: 4px; padding: 16px 24px 0; }
-    .node-mode-btn {
-      min-height: 34px; padding: 7px 14px; color: var(--text-muted); background: transparent;
-      border: 1px solid var(--border); cursor: pointer; font-size: 13px;
-    }
-    .node-mode-btn:first-child { border-radius: 6px 0 0 6px; }
-    .node-mode-btn:last-child { border-radius: 0 6px 6px 0; }
-    .node-mode-btn.active { color: var(--text-main); background: var(--bg-input); border-color: var(--primary); }
     .modal-header { padding: 16px 24px; border-bottom: 1px solid var(--border); font-size: 16px; font-weight: 600; }
     .modal-body { padding: 24px; display: flex; flex-direction: column; gap: 16px; }
     .modal-footer { padding: 16px 24px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; }
@@ -565,19 +622,12 @@
     
     .form-group { display: flex; flex-direction: column; gap: 6px; }
     .form-section-title { color: var(--text-main); font-size: 13px; font-weight: 600; padding-top: 4px; border-top: 1px solid var(--border-light); }
-    .node-project-header {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding-top: 4px; border-top: 1px solid var(--border-light);
-    }
-    .node-project-header .form-section-title { padding-top: 0; border-top: none; }
-    .node-project-actions { display: flex; gap: 8px; flex-shrink: 0; }
     .form-section-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     @media (max-width: 560px) { .form-section-grid { grid-template-columns: 1fr; } }
     .port-availability {
       display: none; padding: 10px 0; border-top: 1px solid var(--border-light); border-bottom: 1px solid var(--border-light);
     }
     .port-availability.show { display: block; }
-    .port-availability-title { color: var(--text-muted); font-size: 11px; font-weight: 600; margin-bottom: 7px; }
     .port-usage-list { display: grid; gap: 5px; }
     .port-usage-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 11px; line-height: 1.5; }
     .port-usage-name { flex: 0 0 auto; color: var(--text-main); font-weight: 600; }
@@ -731,15 +781,6 @@
       line-height: 1.2;
       white-space: nowrap;
     }
-    .console-log-search {
-      width: 220px;
-      height: 30px;
-    }
-    .console-log-actions {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
     .region-availability {
       width: 100%;
       height: 100%;
@@ -783,9 +824,6 @@
     @media (max-width: 760px) {
       .region-map-panel { height: 320px; }
       .region-map-metrics { bottom: 8px; font-size: 10px; }
-      .console-log-panel-header { flex-wrap: wrap; gap: 8px; }
-      .console-log-actions { width: 100%; flex-wrap: wrap; justify-content: flex-end; }
-      .console-log-search { flex: 1 1 100%; width: 100%; }
       .traffic-calendar-panel { height: 360px; }
       .traffic-calendar-toolbar {
         top: 58px;
@@ -816,6 +854,232 @@
       document.documentElement.setAttribute('data-theme', visual);
     })();
   </script>
+<style>
+.upstream-editor {
+  display: grid; gap: 14px; padding: 16px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.upstream-editor [hidden], .upstream-editor :is([role=status], [role=alert]):empty { display: none !important; }
+.upstream-heading, .upstream-options, .upstream-options [data-up=test-fields] {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.upstream-heading { flex-wrap: nowrap; }
+.upstream-heading strong, .upstream-heading label, .upstream-editor [data-up=project-fields] strong {
+  color: var(--text-main); font-size: 13px; font-weight: 600;
+}
+.upstream-heading label { cursor: pointer; }
+.upstream-hint, .upstream-editor [data-up=test-status] { color: var(--text-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.upstream-heading p { margin-top: 3px; }
+:is(.upstream-switch, .form-switch) {
+  appearance: none; width: 38px; height: 22px; flex: 0 0 38px;
+  border: 1px solid var(--text-muted); border-radius: 12px; background: var(--bg-hover); cursor: pointer;
+}
+:is(.upstream-switch, .form-switch)::after {
+  content: ''; display: block; width: 14px; height: 14px; margin: 3px;
+  border-radius: 50%; background: var(--text-main);
+}
+:is(.upstream-switch, .form-switch):checked { background: var(--primary); border-color: var(--primary); }
+:is(.upstream-switch, .form-switch):checked::after { transform: translateX(16px); background: white; }
+.upstream-editor :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.upstream-editor :is(select, textarea, input[type=search], input[readonly]) {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px;
+  color: var(--text-main); background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
+  font: inherit; font-size: 13px;
+}
+.upstream-editor textarea { resize: vertical; font-family: var(--font-mono); }
+.upstream-editor :is(input, textarea)[readonly] { color: var(--text-muted); }
+.upstream-editor [data-up=proxy-fields], .upstream-editor [data-up=node] { display: grid; gap: 12px; min-width: 0; }
+.upstream-editor [data-up=proxy-fields] { border-top: 1px solid var(--border); padding-top: 14px; }
+.upstream-sources { min-width: 0; margin: 0; padding: 0; border: 0; }
+.upstream-sources legend { margin-bottom: 6px; font-size: 12px; color: var(--text-muted); }
+.upstream-sources > div {
+  display: inline-flex; max-width: 100%; padding: 3px; gap: 3px;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px;
+}
+.upstream-sources label { position: relative; padding: 6px 12px; cursor: pointer; border-radius: 4px; }
+.upstream-sources label:has(:checked) { color: var(--text-main); background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border); }
+.upstream-sources label:has(:focus-visible) { outline: 2px solid var(--primary); }
+.upstream-sources input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.upstream-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.upstream-options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.upstream-editor input { accent-color: var(--primary); }
+.upstream-editor [data-up=effective] label { display: block; }
+.upstream-editor [data-up=effective] label + label { margin-top: 6px; }
+.upstream-projects { margin: 0; max-height: 140px; overflow: auto; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 6px; }
+.upstream-projects .checkbox-row { padding: 7px 10px; overflow-wrap: anywhere; }
+.upstream-editor [data-up=retry] { justify-self: start; align-self: start; }
+.upstream-editor [data-up=error] { color: var(--error); font-size: 12px; }
+@media (max-width: 560px) {
+  .upstream-editor { padding: 12px; }
+  .upstream-filters { grid-template-columns: 1fr; gap: 8px; }
+}
+
+.modal.source-dialog {
+  --form-pad: 24px;
+  --form-accent: var(--primary);
+  --form-tint: color-mix(in srgb, var(--form-accent) 9%, var(--bg-panel));
+  display: flex; flex-direction: column; width: min(820px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px); overflow: hidden; border-radius: 14px;
+  box-shadow: 0 18px 64px rgba(0, 0, 0, .24);
+}
+.source-dialog.subscription-dialog { width: min(660px, calc(100% - 32px)); }
+.source-dialog [hidden] { display: none !important; }
+.source-dialog .modal-header {
+  flex: none; display: flex; align-items: center; gap: 12px; padding: 17px var(--form-pad);
+}
+.source-dialog .modal-header h2 { font-size: 20px; font-weight: 650; line-height: 1.35; }
+.source-dialog .source-icon {
+  width: 36px; height: 36px; padding: 8px; flex: none; border-radius: 10px;
+  color: var(--form-accent); background: var(--form-tint);
+}
+.source-dialog .dialog-close {
+  margin-left: auto; width: 36px; height: 36px; flex: none; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-muted); font: 24px/1 var(--font-ui); cursor: pointer;
+}
+.source-dialog .dialog-close:hover { color: var(--text-main); background: var(--bg-hover); }
+.source-dialog form { display: flex; flex-direction: column; min-height: 0; }
+.source-dialog .modal-body {
+  gap: 20px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--form-pad);
+}
+.source-dialog .modal-body > * { flex: none; min-width: 0; }
+.source-node-layout { display: grid; align-items: start; gap: 22px; grid-template-columns: minmax(0, 1fr) minmax(220px, .68fr); }
+.source-node-layout:has(.source-projects[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.source-fields { display: grid; min-width: 0; gap: 16px; }
+.source-dialog .form-group { min-width: 0; gap: 7px; }
+.source-dialog .form-group > label, .source-project-heading h3 { color: var(--text-main); font-size: 13px; font-weight: 600; }
+.source-optional { margin-left: 5px; color: var(--text-muted); font-weight: 400; font-size: 12px; }
+.source-entry, .source-dialog input.source-entry {
+  width: 100%; min-width: 0; min-height: 42px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 8px; color: var(--text-main); background: var(--bg-input); font: 13px/1.55 var(--font-mono);
+}
+.source-dialog textarea.source-entry { resize: vertical; }
+.source-dialog .node-import-file { padding: 5px; font-family: var(--font-ui); }
+.node-import-file::file-selector-button {
+  margin-right: 10px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--bg-panel); color: var(--text-main); font: inherit; cursor: pointer;
+}
+.source-dialog :is(button, input, textarea, select):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.source-dialog .source-entry:focus-visible {
+  outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.source-modes {
+  display: inline-flex; align-self: flex-start; align-items: stretch; padding: 3px; gap: 3px;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 9px;
+}
+.node-mode-btn { border: 0; border-radius: 6px; min-height: 32px; padding: 5px 14px; background: transparent; color: var(--text-muted); font: 600 13px var(--font-ui); cursor: pointer; }
+.node-mode-btn[aria-pressed="true"] { color: var(--text-main); background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border), var(--shadow-sm); }
+.source-projects {
+  min-width: 0; padding: 14px; background: color-mix(in srgb, var(--bg-input) 52%, var(--bg-panel));
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.source-project-heading, .source-project-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.source-project-heading { justify-content: space-between; margin-bottom: 8px; }
+.source-project-count, .source-hint { font: 12px/1.5 var(--font-ui); color: var(--text-muted); overflow-wrap: anywhere; }
+.source-project-count { font-variant-numeric: tabular-nums; }
+.source-projects .checkbox-grid {
+  margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 4px; max-height: 174px; overflow-y: auto; padding: 2px;
+}
+.source-dialog .checkbox-row {
+  min-width: 0; min-height: 34px; padding: 6px 9px; gap: 9px; border: 1px solid transparent;
+  background: transparent; color: var(--text-main); font-size: 13px; overflow-wrap: anywhere; transition: none;
+}
+.source-dialog .checkbox-row:has(:checked) { background: var(--form-tint); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.source-dialog .checkbox-row:hover, .source-dialog .checkbox-row:focus-within { border-color: var(--primary); }
+.source-dialog .checkbox-row input { flex: none; accent-color: var(--primary); }
+.source-project-actions { margin-top: 6px; }
+.source-link {
+  border: 0; padding: 4px 2px; background: transparent; color: color-mix(in srgb, var(--primary) 65%, var(--text-main));
+  font: 500 12px var(--font-ui); cursor: pointer;
+}
+.source-link:hover { color: var(--text-main); text-decoration: underline; }
+.source-projects .source-hint { margin-top: 4px; }
+.source-project-picker {
+  --project-list-height: clamp(160px, 32dvh, 240px);
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+}
+.source-project-search { font-family: var(--font-ui); }
+.source-project-list { max-height: var(--project-list-height); overflow-y: auto; overscroll-behavior-y: contain; }
+.source-project-list:has(.checkbox-row:nth-child(12)) { height: var(--project-list-height); }
+.source-projects .source-project-list .checkbox-grid { max-height: none; overflow: visible; }
+.source-project-empty { padding: 12px 4px; text-align: center; }
+.source-project-footer { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 10px; }
+.source-project-footer .source-project-actions, .source-project-footer .source-hint { margin: 0; }
+.source-project-footer .source-link:disabled { color: var(--text-muted); opacity: .6; cursor: default; text-decoration: none; }
+@media (min-width: 681px) {
+  .source-node-layout { align-items: stretch; }
+  #nodeSingleFields { grid-template-rows: 1fr auto; }
+  .source-node-layout:has(#nodeSingleFields:not([hidden])) #nodeProjectSection {
+    display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; background: transparent;
+  }
+  .source-node-layout:has(#nodeSingleFields:not([hidden])) .source-project-heading,
+  .node-uri-field > label { display: flex; align-items: center; min-height: 20px; margin: 0; }
+  .node-uri-field textarea, .node-scope-options { flex: 1; }
+  .source-node-layout:has(#nodeSingleFields:not([hidden])) .node-scope-options {
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input);
+  }
+  .node-scope-options .source-project-footer { margin-top: auto; }
+  .node-scope-options .checkbox-grid { grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr)); }
+}
+.source-dialog .upstream-editor { background: color-mix(in srgb, var(--bg-input) 28%, var(--bg-panel)); border-radius: 10px; }
+.source-dialog .modal-footer {
+  flex: none; align-items: center; gap: 8px; padding: 12px var(--form-pad);
+  background: color-mix(in srgb, var(--bg-input) 34%, var(--bg-panel));
+}
+.source-dialog .modal-footer .btn { min-height: 38px; padding-inline: 16px; border-radius: 7px; }
+.source-dialog .modal-footer .btn-primary { background: var(--primary-hover); border-color: var(--primary-hover); }
+.source-dialog .modal-footer .source-link { margin-right: auto; }
+.modal.project-dialog { height: min(620px, calc(100dvh - 32px)); }
+.project-dialog form, .project-dialog .modal-body { flex: 1; }
+.project-form-tabs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: none;
+  padding-inline: var(--form-pad); border-bottom: 1px solid var(--border);
+}
+.project-form-tabs button {
+  min-height: 44px; padding: 8px 2px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--text-muted); font: 500 13px var(--font-ui); cursor: pointer;
+}
+.project-form-tabs button:hover { background: var(--bg-input); color: var(--text-main); }
+.project-form-tabs button[aria-selected="true"] { color: var(--text-main); border-bottom-color: var(--primary); font-weight: 650; }
+.project-dialog [role=tabpanel] { display: grid; gap: 20px; min-width: 0; }
+.project-dialog h3 { margin-bottom: 10px; font-size: 14px; font-weight: 650; }
+.project-dialog .form-section-grid { align-items: start; gap: 14px 18px; }
+.project-dialog .setting-input { min-height: 40px; border-radius: 8px; }
+.project-dialog input[readonly] { color: var(--text-muted); border-style: dashed; }
+.project-dialog .checkbox-row { border-color: var(--border); background: var(--bg-input); min-height: 40px; }
+.project-form-section { padding-top: 18px; border-top: 1px solid var(--border); }
+.project-listener-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.project-listener-stack { display: grid; gap: 14px; min-width: 0; }
+.project-sticky-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: var(--text-main); font-size: 14px; font-weight: 650; cursor: pointer; }
+.project-form-card { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.project-form-card .form-section-grid { gap: 10px 12px; }
+@media (min-width: 681px) {
+  .project-dialog .project-pool-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.project-dialog .port-field-hint:empty { display: none; }
+.project-dialog .port-availability { padding: 10px 0 0; border-bottom: 0; }
+.project-dialog .port-availability summary { color: var(--text-muted); font-size: 12px; cursor: pointer; }
+.project-dialog .port-usage-list { margin-top: 8px; }
+.project-dialog .checkbox-grid { margin: 10px 0 0; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.project-dialog .checkbox-grid:empty { display: none; }
+@media (max-width: 680px) {
+  .modal.source-dialog { --form-pad: 16px; width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
+  .source-node-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .source-dialog .modal-body { gap: 16px; }
+  .source-dialog .modal-header { padding-block: 12px; }
+  .source-dialog .modal-header h2 { font-size: 18px; }
+  .source-projects .checkbox-grid { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); max-height: 144px; }
+  .source-project-picker { --project-list-height: clamp(150px, 28dvh, 204px); }
+  .source-dialog .modal-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .modal.project-dialog { height: min(620px, calc(100dvh - 16px)); }
+  .project-listener-grid { grid-template-columns: minmax(0, 1fr); }
+  .project-form-tabs { padding-inline: 8px; }
+}
+@media (pointer: coarse) {
+  .source-dialog :is(.node-mode-btn, .dialog-close, .btn, .checkbox-row, .source-link) { min-height: 40px; }
+  .source-project-actions { gap: 14px; }
+}
+</style>
 </head>
 <body>
 
@@ -1083,7 +1347,7 @@
           <div>
             <h2 style="font-size: 18px; margin-bottom: 4px;">节点配置</h2>
           </div>
-          <div style="display:flex; gap: 10px;">
+          <div style="display:flex; gap: 10px; flex-wrap:wrap;">
             <button class="btn btn-primary" onclick="showAddNodeModal()">➕ 添加节点</button>
             <button class="btn btn-warning" onclick="triggerReload()" id="reloadBtn" style="color:#000;">⚡ 重载核心</button>
           </div>
@@ -1103,7 +1367,7 @@
               <tbody id="projectProbeSettingsTableBody"></tbody>
             </table>
             <div id="projectProbeGlobalHint" style="display:none; padding:10px 16px; font-size:11px; color:var(--text-muted);">
-              探测目标当前由「系统设置 → 延迟测试」统一控制；取消那里的「统一覆盖所有项目」即可恢复按项目配置。
+              探测目标由「系统设置 → 订阅代理与测试」统一控制。关闭「统一覆盖所有项目」即可恢复按项目配置。
             </div>
           </div>
         </div>
@@ -1113,6 +1377,7 @@
             <div class="panel-title">节点定义</div>
             <div class="config-node-header-actions">
               <div class="table-result-count">显示 <strong id="configNodeVisibleCount">0</strong> / <span id="configNodeTotalCount">0</span></div>
+              <button type="button" class="btn btn-sm" id="configNodeBatchEditBtn" onclick="showBatchNodeEdit()" disabled>批量编辑</button>
               <button type="button" class="btn btn-sm btn-danger" id="configNodeBatchDeleteBtn" onclick="deleteSelectedConfigNodes()" disabled>
                 删除选中（<span id="configNodeSelectedCount">0</span>）
               </button>
@@ -1305,133 +1570,105 @@
       <!-- Settings Tab -->
       <div id="settingsTab" class="tab-content">
         <div class="settings-page">
-          <form onsubmit="handleSettingsSave(event)">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:24px;">
-              <div style="font-size:20px; font-weight:700; color:var(--text-main);">系统设置</div>
-              <button type="submit" class="btn btn-primary" style="padding:10px 32px; font-size:14px; flex-shrink:0;">保存配置</button>
+          <header class="settings-toolbar">
+            <div class="settings-titlebar">
+              <h1>系统设置</h1>
+              <button type="submit" class="btn btn-primary" form="systemSettingsForm" id="settingsSaveBtn">保存配置</button>
             </div>
-
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header"><div class="panel-title">管理面板 (Management)</div></div>
-              <div class="settings-form-grid" style="padding:16px;">
-                <div class="form-group"><label>监听地址</label><input type="text" id="settingMgmtListen" class="setting-input" placeholder="0.0.0.0:8080" /></div>
-                <div class="form-group"><label>访问密码</label><input type="password" id="settingMgmtPassword" class="setting-input" /></div>
+            <div class="settings-nav-row">
+              <div class="settings-tabs" role="tablist" aria-label="系统设置分区">
+                <button type="button" role="tab" id="settingsConfigTab" aria-selected="true" aria-controls="settingsConfigPanel">系统配置</button>
+                <button type="button" role="tab" id="settingsActivityTab" aria-selected="false" aria-controls="settingsActivityPanel" tabindex="-1">日志</button>
               </div>
+              <span class="settings-changes" id="settingsChangeStatus" role="status"></span>
             </div>
+          </header>
 
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header"><div class="panel-title">代理设置 (订阅更新回退)</div></div>
-              <div style="padding: 16px;">
-                <div class="settings-form-grid">
+          <div class="settings-view settings-stack" role="tabpanel" id="settingsConfigPanel" aria-labelledby="settingsConfigTab">
+            <form id="systemSettingsForm" class="settings-layout" onsubmit="handleSettingsSave(event)">
+              <section class="settings-card settings-network">
+                <header class="settings-heading">
+                  <h2>订阅代理与测试</h2>
+                  <p class="settings-note">订阅更新直连失败时，先尝试项目代理，再尝试此处启用的代理。</p>
+                </header>
+                <div class="settings-fields">
+                  <div class="settings-proxy-row">
+                    <div class="form-group">
+                      <label for="settingProxyURL">代理地址</label>
+                      <input type="text" id="settingProxyURL" class="setting-input" placeholder="http://127.0.0.1:7890 或 socks5://host:port" autocomplete="off" spellcheck="false" />
+                    </div>
+                    <label class="settings-proxy-toggle">启用代理<input type="checkbox" class="form-switch" role="switch" id="settingProxyEnabled" /></label>
+                  </div>
                   <div class="form-group">
-                    <label>代理地址</label>
-                    <input type="text" id="settingProxyURL" class="setting-input" placeholder="http://127.0.0.1:7890 或 socks5://user:pass@host:port" autocomplete="off" />
+                    <label for="settingProbeTarget">测试链接</label>
+                    <div class="settings-test">
+                      <input type="url" id="settingProbeTarget" class="setting-input" aria-describedby="settingsTestHint" placeholder="https://www.google.com/generate_204" autocomplete="off" spellcheck="false" />
+                      <button type="button" class="btn" id="proxyTestBtn" onclick="testSystemProxy()">测试连通性</button>
+                    </div>
+                    <span id="proxyTestResult" class="settings-note" role="status"></span>
                   </div>
-                  <div class="form-group" style="justify-content:flex-end;">
-                    <label>&nbsp;</label>
-                    <div class="checkbox-row"><input type="checkbox" id="settingProxyEnabled" /><label for="settingProxyEnabled">启用代理</label></div>
-                  </div>
+                  <label class="settings-toggle settings-override">
+                    <span><strong id="settingsOverrideLabel">统一覆盖所有项目</strong><small class="settings-note" id="settingsTestHint">开启后，全局目录和所有项目的节点延迟测试也使用上方链接。</small></span>
+                    <input type="checkbox" class="form-switch" role="switch" id="settingProbeOverride" aria-labelledby="settingsOverrideLabel" aria-describedby="settingsTestHint" />
+                  </label>
+                </div>
+              </section>
+
+              <section class="settings-card" aria-labelledby="settingsManagementTitle">
+                <header class="settings-heading"><h2 id="settingsManagementTitle">管理面板与界面</h2></header>
+                <div class="settings-fields">
+                  <div class="form-group"><label for="settingMgmtListen">监听地址</label><input type="text" id="settingMgmtListen" class="setting-input" placeholder="0.0.0.0:8080" spellcheck="false" /></div>
+                  <div class="form-group"><label for="settingMgmtPassword">访问密码</label><input type="password" id="settingMgmtPassword" class="setting-input" /></div>
                   <div class="form-group">
-                    <label>连通性测试目标</label>
-                    <input type="text" id="settingProxyTestTarget" class="setting-input" placeholder="https://www.google.com/generate_204" autocomplete="off" />
+                    <label for="settingUiRefreshInterval">仪表盘刷新间隔（秒）</label>
+                    <input type="number" id="settingUiRefreshInterval" class="setting-input settings-number" min="2" max="300" step="1" placeholder="10" aria-describedby="settingsRefreshHint" />
+                    <p class="settings-note" id="settingsRefreshHint">可设为 2–300 秒，默认 10 秒。</p>
                   </div>
                 </div>
-                <div style="display:flex; align-items:center; gap:12px; margin-top:12px; flex-wrap:wrap;">
-                  <button type="button" class="btn btn-sm" id="proxyTestBtn" onclick="testSystemProxy()">测试连通性</button>
-                  <span id="proxyTestResult" style="font-size:12px; color:var(--text-muted);"></span>
-                </div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">
-                  更新订阅时先按当前规则直连；直连失败后先走项目自身的代理入口，仍失败再走此代理。
-                  仅在没有项目代理可用时（例如全局目录）才会直接使用此代理。保存后立即生效，无需重启。
-                </div>
+              </section>
+            </form>
+            <section class="settings-card settings-action-row">
+              <div class="settings-heading">
+                <h2>流量历史</h2>
+                <p class="settings-note">清空所有项目（含已停止项目）的日／月流量、节点累计流量和订阅使用流量，随后从零累计。订阅返回的「节点流量」继续保留。</p>
               </div>
-            </div>
-
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header"><div class="panel-title">延迟测试 (节点探测目标)</div></div>
-              <div style="padding: 16px;">
-                <div class="settings-form-grid">
-                  <div class="form-group">
-                    <label>延迟测试链接</label>
-                    <input type="text" id="settingProbeTarget" class="setting-input" placeholder="https://www.google.com/generate_204" autocomplete="off" />
-                  </div>
-                  <div class="form-group" style="justify-content:flex-end;">
-                    <label>&nbsp;</label>
-                    <div class="checkbox-row"><input type="checkbox" id="settingProbeOverride" /><label for="settingProbeOverride">统一覆盖所有项目</label></div>
-                  </div>
-                </div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">
-                  勾选后所有项目（含全局目录）都用这个链接做延迟与连通性探测，项目管理页的「探测目标」将不再单独生效；
-                  取消勾选则各项目恢复使用自己的 probe.target。保存后立即生效，无需重启。
-                </div>
-              </div>
-            </div>
-
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header"><div class="panel-title">日志配置</div></div>
-              <div style="padding: 16px;">
-                <div class="settings-form-grid">
-                  <div class="form-group">
-                    <label>日志输出</label>
-                    <select id="settingLogOutput" class="setting-input" onchange="toggleLogFileSettings()">
-                      <option value="stdout">仅控制台 (stdout)</option>
-                      <option value="file">控制台 + 文件 (stdout + file)</option>
-                    </select>
-                  </div>
-                </div>
-                <div id="logFileSettings" class="settings-form-grid spaced">
-                  <div class="form-group"><label>单文件最大 MB</label><input type="number" id="settingLogMaxSize" class="setting-input" min="1" max="1024" placeholder="50" /></div>
-                  <div class="form-group"><label>保留旧日志个数</label><input type="number" id="settingLogMaxBackups" class="setting-input" min="0" max="100" placeholder="3" /></div>
-                  <div class="form-group"><label>保留天数</label><input type="number" id="settingLogMaxAge" class="setting-input" min="0" max="365" placeholder="7" /></div>
-                  <div class="form-group" style="justify-content:flex-end;">
-                    <label>&nbsp;</label>
-                    <div class="checkbox-row"><input type="checkbox" id="settingLogCompress" /><label for="settingLogCompress">压缩旧日志</label></div>
-                  </div>
-                </div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">日志设置需重启服务生效</div>
-              </div>
-            </div>
-
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header"><div class="panel-title">界面 (WebUI)</div></div>
-              <div style="padding: 16px;">
-                <div class="settings-form-grid">
-                  <div class="form-group">
-                    <label>仪表盘刷新间隔（秒）</label>
-                    <input type="number" id="settingUiRefreshInterval" class="setting-input" min="2" max="300" step="1" placeholder="10" />
-                  </div>
-                </div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">
-                  仪表盘自动刷新的周期，取值 2 - 300 秒，默认 10 秒。它只控制页面数据多久重新拉取一次，
-                  与订阅自动更新无关。保存后立即生效，无需重启。
-                </div>
-              </div>
-            </div>
-
-          </form>
-
-          <div class="panel" style="margin-bottom:16px;">
-            <div class="panel-header">
-              <div class="panel-title">流量历史</div>
               <button class="btn btn-danger" id="clearTrafficHistoryBtn" type="button" onclick="clearTrafficHistory()">删除流量历史数据</button>
-            </div>
-            <div style="padding:16px; color:var(--text-muted); font-size:12px; line-height:1.7;">
-              清空所有项目（含已停止项目）的日／月流量、节点累计流量和订阅使用流量，删除后从零重新累计。
-              <div>“节点流量”由订阅返回，不受本地历史清空影响。</div>
-            </div>
+            </section>
           </div>
 
-          <div class="panel" style="margin-bottom:16px;">
-            <div class="panel-header console-log-panel-header">
-              <div class="panel-title">控制台日志 (Console Logs)</div>
-              <div class="console-log-actions">
-                <input id="consoleLogSearch" class="setting-input console-log-search" type="search" placeholder="搜索日志内容" aria-label="搜索日志内容" oninput="filterConsoleLogs()" />
-                <label style="font-size:13px; color:var(--text-muted); display:flex; align-items:center; gap:6px;"><input type="checkbox" id="autoScrollLogs" checked> 自动滚动</label>
-                <button class="btn btn-sm btn-danger" type="button" onclick="clearConsoleLogs()">清屏</button>
-                <button class="btn btn-sm" type="button" onclick="pollLogs()">↺ 刷新</button>
+          <div class="settings-view settings-stack" role="tabpanel" id="settingsActivityPanel" aria-labelledby="settingsActivityTab" hidden>
+            <section class="settings-card">
+              <div class="settings-log-mode">
+                <header class="settings-heading"><h2>日志配置</h2><p class="settings-note">重启服务后生效。</p></header>
+                <div class="form-group">
+                  <label for="settingLogOutput">日志输出</label>
+                  <select id="settingLogOutput" form="systemSettingsForm" class="setting-input" onchange="toggleLogFileSettings()" aria-controls="logFileSettings">
+                    <option value="stdout">仅控制台</option>
+                    <option value="file">控制台和文件</option>
+                  </select>
+                </div>
               </div>
-            </div>
-            <textarea id="consoleLogs" class="console-log-view" readonly></textarea>
+              <fieldset id="logFileSettings" class="settings-log-files" aria-label="日志文件设置" hidden disabled>
+                <div class="form-group"><label for="settingLogMaxSize">单文件大小上限（MB）</label><input type="number" id="settingLogMaxSize" form="systemSettingsForm" class="setting-input" min="1" max="1024" placeholder="50" /></div>
+                <div class="form-group"><label for="settingLogMaxBackups">保留旧日志个数</label><input type="number" id="settingLogMaxBackups" form="systemSettingsForm" class="setting-input" min="0" max="100" placeholder="3" /></div>
+                <div class="form-group"><label for="settingLogMaxAge">保留天数</label><input type="number" id="settingLogMaxAge" form="systemSettingsForm" class="setting-input" min="0" max="365" placeholder="7" /></div>
+                <label class="settings-toggle"><input type="checkbox" class="form-switch" role="switch" id="settingLogCompress" form="systemSettingsForm" />压缩旧日志</label>
+              </fieldset>
+            </section>
+            <section class="settings-card settings-console">
+              <header class="console-log-header">
+                <h2 id="consoleLogsTitle">控制台日志</h2>
+                <div class="console-log-actions">
+                  <input id="consoleLogSearch" class="setting-input console-log-search" type="search" placeholder="搜索日志内容" aria-label="搜索日志内容" oninput="filterConsoleLogs()" />
+                  <div class="console-log-buttons" role="group" aria-label="日志操作">
+                    <label><input type="checkbox" id="autoScrollLogs" checked />自动滚动</label>
+                    <button class="btn" type="button" onclick="pollLogs()">刷新</button>
+                    <button class="btn" type="button" onclick="clearConsoleLogs()">清屏</button>
+                  </div>
+                </div>
+              </header>
+              <textarea id="consoleLogs" class="console-log-view" aria-labelledby="consoleLogsTitle" readonly></textarea>
+            </section>
           </div>
         </div>
       </div>
@@ -1462,87 +1699,127 @@
     </div>
   </div>
 
-  <!-- Settings Modal -->
+  <div class="modal-overlay" id="upstreamModalOverlay">
+    <div class="modal modal-node" role="dialog" aria-modal="true" aria-labelledby="upstreamModalTitle">
+      <div class="modal-header" id="upstreamModalTitle">前置代理</div>
+      <form onsubmit="saveUpstreamDialog(event)">
+        <div class="modal-body" id="upstreamModalBody"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="document.getElementById('upstreamModalOverlay').classList.remove('show')">取消</button>
+          <button type="submit" class="btn btn-primary" id="upstreamSaveButton">保存并生效</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Node Edit Modal -->
   <div class="modal-overlay" id="nodeModalOverlay">
-    <div class="modal modal-node">
-      <div class="modal-header" id="nodeModalTitle">节点配置</div>
-      <div class="node-mode-switch" id="nodeModeSwitch">
-        <button type="button" class="node-mode-btn active" id="nodeModeSingleBtn" onclick="setNodeModalMode('single')">单个节点</button>
-        <button type="button" class="node-mode-btn" id="nodeModeImportBtn" onclick="setNodeModalMode('import')">批量导入</button>
-      </div>
+    <div class="modal source-dialog" role="dialog" aria-modal="true" aria-labelledby="nodeModalTitle">
+      <header class="modal-header">
+        <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m9 11 6-4m-6 6 6 4"/></svg>
+        <h2 id="nodeModalTitle" tabindex="-1">添加节点</h2>
+        <button type="button" class="dialog-close" aria-label="关闭" onclick="closeSourceDialog('nodeModalOverlay')">×</button>
+      </header>
       <form id="nodeForm" onsubmit="handleNodeFormSubmit(event)">
         <div class="modal-body">
-          <div id="nodeSingleFields">
-            <div class="form-group">
-              <label>节点名称 Name</label>
-              <input type="text" id="nodeName" placeholder="HK-01" />
-            </div>
-            <div class="form-group">
-              <label>节点 URI</label>
-              <textarea id="nodeUri" class="node-uri-input" required placeholder="vless://... 或 anytls://..."></textarea>
-            </div>
+          <div class="source-modes" id="nodeModeSwitch" role="group" aria-label="添加方式">
+            <button type="button" class="node-mode-btn" id="nodeModeSingleBtn" aria-pressed="true" aria-controls="nodeSingleFields" onclick="setNodeModalMode('single')">单个节点</button>
+            <button type="button" class="node-mode-btn" id="nodeModeImportBtn" aria-pressed="false" aria-controls="nodeImportFields" onclick="setNodeModalMode('import')">批量导入</button>
           </div>
-          <div id="nodeImportFields" style="display:none;">
-            <div class="form-group">
-              <label>YAML / TXT 文件</label>
-              <input type="file" id="nodeImportFile" class="node-import-file" accept=".yaml,.yml,.txt,text/plain,application/yaml,application/x-yaml" onchange="handleNodeImportFile(event)" />
-            </div>
-            <div class="form-group">
-              <label>节点配置内容</label>
-              <textarea id="nodeImportContent" class="node-import-textarea" required disabled placeholder="粘贴 Clash YAML、nodes YAML、Base64 内容，或一行一个节点 URI"></textarea>
-            </div>
+          <div class="source-node-layout">
+              <div class="source-fields" id="nodeSingleFields">
+                <div class="form-group node-uri-field">
+                  <label for="nodeUri">节点 URI</label>
+                  <textarea id="nodeUri" class="source-entry" rows="3" required spellcheck="false" placeholder="粘贴节点链接，如 vless://…"></textarea>
+                </div>
+                <div class="form-group node-name-field">
+                  <label for="nodeName">节点名称 <span class="source-optional">可选</span></label>
+                  <input type="text" id="nodeName" class="source-entry" placeholder="留空时自动命名" />
+                </div>
+              </div>
+              <div class="source-fields" id="nodeImportFields" hidden>
+                <div class="form-group">
+                  <label for="nodeImportFile">导入文件 <span class="source-optional">YAML / TXT</span></label>
+                  <input type="file" id="nodeImportFile" class="source-entry node-import-file" accept=".yaml,.yml,.txt,text/plain,application/yaml,application/x-yaml" onchange="handleNodeImportFile(event)" />
+                </div>
+                <div class="form-group">
+                  <label for="nodeImportContent">配置内容</label>
+                  <textarea id="nodeImportContent" class="source-entry" rows="6" required disabled spellcheck="false" placeholder="可直接粘贴 Clash YAML、nodes YAML、Base64 内容，或每行一个节点 URI"></textarea>
+                </div>
+              </div>
+            <section class="source-projects" id="nodeProjectSection" aria-labelledby="nodeProjectsTitle" hidden>
+              <div class="source-project-heading">
+                <h3 id="nodeProjectsTitle">项目可用范围</h3>
+                <span class="source-project-count" id="nodeProjectCount" aria-live="polite"></span>
+              </div>
+              <div class="source-project-picker node-scope-options">
+                <input type="search" class="setting-input source-project-search" id="nodeProjectSearch" placeholder="搜索项目名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="nodeProjectCheckboxes" autocomplete="off" spellcheck="false" />
+                <div class="source-project-list" id="nodeProjectList">
+                  <div class="checkbox-grid" id="nodeProjectCheckboxes" onchange="updateNodeProjectSummary()"></div>
+                  <p class="source-hint source-project-empty" id="nodeProjectEmpty" role="status" hidden>没有匹配的项目</p>
+                </div>
+                <div class="source-project-footer">
+                  <div class="source-project-actions" id="nodeProjectActions">
+                    <button type="button" class="source-link" id="nodeProjectSelectAll" onclick="setVisibleSourceProjects('node', 'select')">全选<span hidden>匹配项</span></button>
+                    <button type="button" class="source-link" id="nodeProjectClear" onclick="setVisibleSourceProjects('node', 'clear')">清空<span hidden>匹配项</span></button>
+                  </div>
+                  <p id="nodeProjectHint" class="source-hint"></p>
+                </div>
+              </div>
+            </section>
           </div>
           <input type="hidden" id="nodeEditName" />
-          <div id="nodeProjectSection" style="display:none;">
-            <div class="node-project-header">
-              <div class="form-section-title">项目可用范围</div>
-              <div class="node-project-actions">
-                <button type="button" class="btn btn-sm" onclick="selectAllNodeProjects()">全选</button>
-                <button type="button" class="btn btn-sm" onclick="clearAllNodeProjects()">全不选</button>
-              </div>
-            </div>
-            <div class="checkbox-grid" id="nodeProjectCheckboxes" style="margin-top:8px; max-height:200px; overflow-y:auto; border:1px solid var(--border); padding:8px; border-radius:4px;">
-              <!-- Populated dynamically -->
-            </div>
-            <em id="nodeProjectHint" style="font-size:11px;color:var(--text-muted); display:block; margin-top:8px;"></em>
-          </div>
+          <div id="nodeUpstreamHost"></div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn" onclick="document.getElementById('nodeModalOverlay').classList.remove('show')">取消</button>
-          <button type="submit" class="btn btn-primary" id="nodeSubmitBtn">保存</button>
+          <button type="button" class="source-link" id="nodeFromSubscription" onclick="closeSourceDialog('nodeModalOverlay'); showSubscriptionModal()">从订阅添加 →</button>
+          <button type="button" class="btn" onclick="closeSourceDialog('nodeModalOverlay')">取消</button>
+          <button type="submit" class="btn btn-primary" id="nodeSubmitBtn">添加节点</button>
         </div>
       </form>
     </div>
   </div>
 
   <div class="modal-overlay" id="subscriptionModalOverlay">
-    <div class="modal modal-subscription">
-      <div class="modal-header" id="subscriptionModalTitle">添加订阅</div>
+    <div class="modal source-dialog subscription-dialog" role="dialog" aria-modal="true" aria-labelledby="subscriptionModalTitle">
+      <header class="modal-header">
+        <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="18" r="1.5" fill="currentColor" stroke="none"/><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/></svg>
+        <h2 id="subscriptionModalTitle" tabindex="-1">添加订阅</h2>
+        <button type="button" class="dialog-close" aria-label="关闭" onclick="closeSourceDialog('subscriptionModalOverlay')">×</button>
+      </header>
       <form onsubmit="handleSubscriptionSubmit(event)">
         <div class="modal-body">
           <div class="form-group">
-            <label>订阅地址</label>
-            <input type="url" id="subscriptionURL" class="subscription-url-input" required placeholder="https://example.com/subscribe" />
+            <label for="subscriptionURL">订阅地址</label>
+            <input type="url" id="subscriptionURL" class="source-entry" aria-describedby="subscriptionScopeHint" oninput="invalidateUpstreamTest('subscriptionUpstreamEditor')" required spellcheck="false" placeholder="https://example.com/subscribe" />
+            <p class="source-hint" id="subscriptionScopeHint"></p>
           </div>
           <input type="hidden" id="subscriptionOriginalURL" />
-          <div id="subscriptionProjectSection" style="display:none;">
-            <div class="form-section-title">项目选择</div>
-            <div id="subscriptionProjectPicker">
-              <div style="display:flex; gap:8px; margin-bottom:8px;">
-                <button type="button" class="btn btn-sm" onclick="selectAllSubscriptionProjects()">全选</button>
-                <button type="button" class="btn btn-sm" onclick="invertSubscriptionProjects()">反选</button>
+          <section class="source-projects" id="subscriptionProjectSection" aria-labelledby="subscriptionProjectsTitle" hidden>
+            <div class="source-project-heading">
+              <h3 id="subscriptionProjectsTitle">使用此订阅的项目</h3>
+              <span class="source-project-count" id="subscriptionProjectCount" aria-live="polite"></span>
+            </div>
+            <div class="source-project-picker">
+              <input type="search" class="setting-input source-project-search" id="subscriptionProjectSearch" placeholder="搜索项目名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="subscriptionProjectCheckboxes" autocomplete="off" spellcheck="false" />
+              <div class="source-project-list" id="subscriptionProjectList">
+                <div class="checkbox-grid" id="subscriptionProjectCheckboxes" onchange="updateSubscriptionProjectSummary()"></div>
+                <p class="source-hint source-project-empty" id="subscriptionProjectEmpty" role="status" hidden>没有匹配的项目</p>
               </div>
-              <div class="checkbox-grid" id="subscriptionProjectCheckboxes" style="max-height:200px; overflow-y:auto; border:1px solid var(--border); padding:8px; border-radius:4px;">
-                <!-- Populated dynamically -->
+              <div class="source-project-footer">
+                <div class="source-project-actions" id="subscriptionProjectActions">
+                  <button type="button" class="source-link" onclick="setVisibleSourceProjects('subscription', 'select')">全选<span hidden>匹配项</span></button>
+                  <button type="button" class="source-link" onclick="setVisibleSourceProjects('subscription', 'invert')">反选<span hidden>匹配项</span></button>
+                </div>
+                <p class="source-hint" id="subscriptionProjectHint"></p>
               </div>
             </div>
-            <em id="subscriptionProjectHint" style="font-size:11px;color:var(--text-muted); display:block; margin-top:8px;">仅列出已启动的项目；选中的项目将使用该订阅</em>
-          </div>
+          </section>
+          <div id="subscriptionUpstreamHost"></div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn" onclick="document.getElementById('subscriptionModalOverlay').classList.remove('show')">取消</button>
-          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" class="btn" onclick="closeSourceDialog('subscriptionModalOverlay')">取消</button>
+          <button type="submit" class="btn btn-primary" id="subscriptionSubmitBtn">添加订阅</button>
         </div>
       </form>
     </div>
@@ -1639,79 +1916,133 @@
   </div>
 
   <div class="modal-overlay" id="projectModalOverlay">
-    <div class="modal modal-project">
-      <div class="modal-header" id="projectModalTitle">新建项目</div>
-      <form onsubmit="saveProject(event)">
+    <div class="modal source-dialog project-dialog" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+      <header class="modal-header">
+        <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/></svg>
+        <h2 id="projectModalTitle" tabindex="-1">新建项目</h2>
+        <button type="button" class="dialog-close" aria-label="关闭" onclick="closeProjectModal()">×</button>
+      </header>
+      <form id="projectForm" onsubmit="saveProject(event)">
+        <div class="project-form-tabs" role="tablist" aria-label="项目设置">
+          <button type="button" role="tab" id="projectBasicTab" aria-controls="projectBasicPanel" aria-selected="true">基本设置</button>
+          <button type="button" role="tab" id="projectPortsTab" aria-controls="projectPortsPanel" aria-selected="false" tabindex="-1">监听端口</button>
+          <button type="button" role="tab" id="projectPolicyTab" aria-controls="projectPolicyPanel" aria-selected="false" tabindex="-1">调度策略</button>
+          <button type="button" role="tab" id="projectSourcesTab" aria-controls="projectSourcesPanel" aria-selected="false" tabindex="-1">节点来源</button>
+        </div>
         <div class="modal-body">
-          <div class="form-group">
-            <label>项目 ID</label>
-            <input type="text" id="projectID" required maxlength="64" pattern="[a-z0-9][a-z0-9_-]{0,63}" placeholder="crawler" />
-          </div>
-          <div class="form-group">
-            <label>项目名称</label>
-            <input type="text" id="projectName" required maxlength="80" placeholder="爬虫代理" />
-          </div>
-          <div class="form-section-grid">
-            <div class="form-group"><label>运行模式</label><select id="projectMode" class="setting-input" onchange="updateProjectPortHints()"><option value="hybrid" selected>hybrid - 混合模式</option><option value="pool">pool - 单端口负载池</option><option value="multi-port">multi-port - 多端口模式</option></select></div>
-            <div class="form-group"><label>外部 IP</label><input type="text" id="projectExternalIP" class="setting-input" placeholder="可选" /></div>
-            <div class="checkbox-row"><input type="checkbox" id="projectSkipCertVerify" checked /><label for="projectSkipCertVerify">跳过 SSL 证书验证</label></div>
-          </div>
-          <div class="port-availability" id="projectPortAvailability">
-            <div class="port-availability-title">已存在项目占用端口</div>
-            <div class="port-usage-list" id="projectPortUsageList"></div>
-          </div>
-          <div class="form-section-title">监听配置</div>
-          <div class="form-section-grid">
-            <div class="form-group"><label>监听地址</label><input type="text" id="projectListenerAddr" class="setting-input" placeholder="0.0.0.0" /></div>
-            <div class="form-group"><label>监听端口</label><input type="number" id="projectListenerPort" class="setting-input" min="0" max="65535" oninput="updateProjectPortHints()" /><div class="port-field-hint" id="projectListenerPortHint" aria-live="polite"></div></div>
-            <div class="form-group"><label>用户名</label><input type="text" id="projectListenerUser" class="setting-input" /></div>
-            <div class="form-group"><label>密码</label><input type="password" id="projectListenerPass" class="setting-input" /></div>
-          </div>
-          <div class="form-section-title">多端口配置</div>
-          <div class="form-section-grid">
-            <div class="form-group"><label>监听地址</label><input type="text" id="projectMPAddr" class="setting-input" placeholder="0.0.0.0" /></div>
-            <div class="form-group"><label>起始端口</label><input type="number" id="projectMPBasePort" class="setting-input" min="0" max="65535" oninput="updateProjectPortHints()" /><div class="port-field-hint" id="projectMPBasePortHint" aria-live="polite"></div></div>
-            <div class="form-group"><label>预留端口数量</label><input type="number" id="projectMPReserveCount" class="setting-input" min="1" max="65535" value="3000" oninput="updateProjectPortHints()" /><div class="port-field-hint" id="projectMPReserveCountHint" aria-live="polite"></div></div>
-            <div class="form-group"><label>用户名</label><input type="text" id="projectMPUser" class="setting-input" /></div>
-            <div class="form-group"><label>密码</label><input type="password" id="projectMPPass" class="setting-input" /></div>
-          </div>
-          <div class="form-section-title">节点池配置</div>
-          <div class="form-section-grid">
-            <div class="form-group"><label>调度模式</label><select id="projectPoolMode" class="setting-input"><option value="latency" selected>latency - 最低延迟</option><option value="success">success - 最高成功率</option><option value="random">random - 随机</option><option value="balance">balance - 均衡</option><option value="sequential">sequential - 顺序</option></select></div>
-            <div class="form-group"><label>故障阈值</label><input type="number" id="projectPoolFailure" class="setting-input" min="1" max="100" /></div>
-            <div class="form-group"><label>拉黑时长</label><input type="text" id="projectPoolBlacklist" class="setting-input" placeholder="30m" /></div>
-            <div class="form-group"><label>重试次数</label><input type="number" id="projectPoolRetryAttempts" class="setting-input" min="1" max="100" /></div>
-            <div class="checkbox-row"><input type="checkbox" id="projectPoolRetryEnabled" checked /><label for="projectPoolRetryEnabled">启用失败重试</label></div>
-          </div>
-          <div class="form-section-title">粘性代理配置</div>
-          <div class="form-section-grid">
-            <div class="checkbox-row"><input type="checkbox" id="projectStickyEnabled" checked onchange="handleProjectStickyChange()" /><label for="projectStickyEnabled">启用粘性代理</label></div>
-            <div class="form-group"><label>粘性端口</label><input type="number" id="projectStickyPort" class="setting-input" min="0" max="65535" oninput="updateProjectPortHints()" /><div class="port-field-hint" id="projectStickyPortHint" aria-live="polite"></div></div>
-          </div>
-          <div class="form-section-title">冷却配置</div>
-          <div class="form-section-grid">
-            <div class="checkbox-row"><input type="checkbox" id="projectCooldownEnabled" checked /><label for="projectCooldownEnabled">空闲冷却（长时间没有节点应用时暂停自动探测）</label></div>
-            <div class="form-group"><label>冷却时长</label><input type="text" id="projectCooldownDuration" class="setting-input" placeholder="1h" /><div class="port-field-hint">超过该时长没有任何节点应用时进入冷却，默认 1h；有新的节点应用会自动恢复</div></div>
-          </div>
-          <div class="form-section-title">选定订阅（不选择加载全部）</div>
-          <div id="projectNonSubscriptionNodesSection" style="display:none;">
-            <div class="checkbox-row">
-              <input type="checkbox" id="projectNonSubscriptionNodes" />
-              <label for="projectNonSubscriptionNodes" id="projectNonSubscriptionNodesLabel">非订阅节点（0个）</label>
+          <section role="tabpanel" id="projectBasicPanel" aria-labelledby="projectBasicTab">
+            <div class="form-section-grid">
+              <div class="form-group">
+                <label for="projectID">项目 ID</label>
+                <input class="setting-input" type="text" id="projectID" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" spellcheck="false" aria-describedby="projectIDHint" placeholder="crawler" />
+                <p class="source-hint" id="projectIDHint"></p>
+              </div>
+              <div class="form-group">
+                <label for="projectName">项目名称</label>
+                <input class="setting-input" type="text" id="projectName" required maxlength="80" placeholder="爬虫代理" />
+              </div>
+              <div class="form-group">
+                <label for="projectMode">运行模式</label>
+                <select id="projectMode" class="setting-input" onchange="updateProjectPortHints()">
+                  <option value="hybrid" selected>混合模式（hybrid）</option>
+                  <option value="pool">单端口负载池（pool）</option>
+                  <option value="multi-port">多端口模式（multi-port）</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="projectExternalIP">外部 IP <span class="source-optional">可选</span></label>
+                <input type="text" id="projectExternalIP" class="setting-input" placeholder="例如 203.0.113.10" />
+              </div>
             </div>
-          </div>
-          <div class="checkbox-grid" id="projectSubscriptionCheckboxes">
-            <!-- Populated dynamically -->
-          </div>
-          <em style="font-size:11px;color:var(--text-muted);">勾选的订阅会为该项目加载节点；在项目页面新添加的订阅会自动关联当前项目。</em>
-          <div class="form-section-grid">
-            <div class="checkbox-row"><input type="checkbox" id="projectEnabled" checked /><label for="projectEnabled">启用项目</label></div>
-            <div class="checkbox-row"><input type="checkbox" id="projectAutostart" checked /><label for="projectAutostart">服务启动时自动运行</label></div>
-          </div>
+            <section class="project-form-section">
+              <h3>启动设置</h3>
+              <div class="form-section-grid">
+                <label class="checkbox-row"><input type="checkbox" id="projectEnabled" checked />启用项目</label>
+                <label class="checkbox-row"><input type="checkbox" id="projectAutostart" checked />服务启动时自动运行</label>
+              </div>
+            </section>
+          </section>
+
+          <section role="tabpanel" id="projectPortsPanel" aria-labelledby="projectPortsTab" hidden>
+            <div class="project-listener-grid">
+              <div class="project-listener-stack">
+                <section class="project-form-card">
+                  <h3>节点池监听</h3>
+                  <div class="form-section-grid">
+                    <div class="form-group"><label for="projectListenerAddr">监听地址</label><input type="text" id="projectListenerAddr" class="setting-input" placeholder="0.0.0.0" /></div>
+                    <div class="form-group"><label for="projectListenerPort">监听端口</label><input type="number" id="projectListenerPort" class="setting-input" min="0" max="65535" aria-describedby="projectListenerPortHint" oninput="updateProjectPortHints()" /><p class="port-field-hint" id="projectListenerPortHint" aria-live="polite"></p></div>
+                    <div class="form-group"><label for="projectListenerUser">用户名</label><input type="text" id="projectListenerUser" class="setting-input" /></div>
+                    <div class="form-group"><label for="projectListenerPass">密码</label><input type="password" id="projectListenerPass" class="setting-input" /></div>
+                  </div>
+                </section>
+                <section class="project-form-card" aria-labelledby="projectStickyLabel">
+                  <label class="project-sticky-toggle" id="projectStickyLabel" for="projectStickyEnabled">启用粘性代理<input class="form-switch" type="checkbox" role="switch" id="projectStickyEnabled" checked onchange="handleProjectStickyChange()" /></label>
+                  <div class="form-group"><label for="projectStickyPort">粘性端口</label><input type="number" id="projectStickyPort" class="setting-input" min="0" max="65535" aria-describedby="projectStickyPortHint" oninput="updateProjectPortHints()" /><p class="port-field-hint" id="projectStickyPortHint" aria-live="polite"></p></div>
+                </section>
+              </div>
+              <section class="project-form-card">
+                <h3>多端口监听</h3>
+                <div class="form-section-grid">
+                  <div class="form-group"><label for="projectMPAddr">监听地址</label><input type="text" id="projectMPAddr" class="setting-input" placeholder="0.0.0.0" /></div>
+                  <div class="form-group"><label for="projectMPBasePort">起始端口</label><input type="number" id="projectMPBasePort" class="setting-input" min="0" max="65535" aria-describedby="projectMPBasePortHint" oninput="updateProjectPortHints()" /><p class="port-field-hint" id="projectMPBasePortHint" aria-live="polite"></p></div>
+                  <div class="form-group"><label for="projectMPUser">用户名</label><input type="text" id="projectMPUser" class="setting-input" /></div>
+                  <div class="form-group"><label for="projectMPPass">密码</label><input type="password" id="projectMPPass" class="setting-input" /></div>
+                  <div class="form-group"><label for="projectMPReserveCount">预留端口数量</label><input type="number" id="projectMPReserveCount" class="setting-input" min="1" max="65535" value="3000" aria-describedby="projectMPReserveCountHint" oninput="updateProjectPortHints()" /><p class="port-field-hint" id="projectMPReserveCountHint"></p></div>
+                </div>
+              </section>
+            </div>
+            <label class="checkbox-row"><input type="checkbox" id="projectSkipCertVerify" checked />跳过 SSL 证书验证</label>
+            <details class="port-availability" id="projectPortAvailability">
+              <summary>查看已占用端口</summary>
+              <div class="port-usage-list" id="projectPortUsageList"></div>
+            </details>
+          </section>
+
+          <section role="tabpanel" id="projectPolicyPanel" aria-labelledby="projectPolicyTab" hidden>
+            <section>
+              <h3>节点池</h3>
+              <div class="form-section-grid project-pool-fields">
+                <div class="form-group">
+                  <label for="projectPoolMode">调度模式</label>
+                  <select id="projectPoolMode" class="setting-input">
+                    <option value="latency" selected>最低延迟（latency）</option><option value="success">最高成功率（success）</option>
+                    <option value="random">随机（random）</option><option value="balance">均衡（balance）</option><option value="sequential">顺序（sequential）</option>
+                  </select>
+                </div>
+                <div class="form-group"><label for="projectPoolFailure">故障阈值</label><input type="number" id="projectPoolFailure" class="setting-input" min="1" max="100" /></div>
+                <div class="form-group"><label for="projectPoolBlacklist">拉黑时长</label><input type="text" id="projectPoolBlacklist" class="setting-input" placeholder="30m" /></div>
+              </div>
+            </section>
+            <section class="project-form-section">
+              <h3>重试与冷却</h3>
+              <div class="form-section-grid">
+                <div class="source-fields">
+                  <label class="checkbox-row"><input type="checkbox" id="projectPoolRetryEnabled" checked />启用失败重试</label>
+                  <div class="form-group"><label for="projectPoolRetryAttempts">重试次数</label><input type="number" id="projectPoolRetryAttempts" class="setting-input" min="1" max="100" /></div>
+                </div>
+                <div class="source-fields">
+                  <label class="checkbox-row"><input type="checkbox" id="projectCooldownEnabled" checked />启用空闲冷却</label>
+                  <div class="form-group"><label for="projectCooldownDuration">冷却时长</label><input type="text" id="projectCooldownDuration" class="setting-input" placeholder="1h" aria-describedby="projectCooldownHint" /><p class="source-hint" id="projectCooldownHint">项目空闲达到该时长后暂停自动探测，有节点被使用时恢复。</p></div>
+                </div>
+              </div>
+            </section>
+          </section>
+
+          <section role="tabpanel" id="projectSourcesPanel" aria-labelledby="projectSourcesTab" hidden>
+            <section>
+              <h3>订阅节点</h3>
+              <p class="source-hint" id="projectSubscriptionsHint">勾选此项目使用的订阅。</p>
+              <div class="checkbox-grid" id="projectSubscriptionCheckboxes" aria-describedby="projectSubscriptionsHint"></div>
+            </section>
+            <section class="project-form-section" id="projectNonSubscriptionNodesSection" hidden>
+              <h3>手动节点</h3>
+              <label class="checkbox-row"><input type="checkbox" id="projectNonSubscriptionNodes" /><span id="projectNonSubscriptionNodesLabel">非订阅节点</span></label>
+            </section>
+          </section>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" onclick="closeProjectModal()">取消</button>
-          <button type="submit" class="btn btn-primary" id="projectSubmitBtn">创建</button>
+          <button type="submit" class="btn btn-primary" id="projectSubmitBtn">创建项目</button>
         </div>
       </form>
     </div>
@@ -1887,8 +2218,8 @@
     let editingNodeShared = false;
     let nodeModalToken = 0;
     let configNodes = [];
-    let visibleConfigNodeNames = [];
-    let selectedConfigNodeNames = new Set();
+    let visibleConfigNodeIDs = [];
+    let selectedConfigNodeIDs = new Set();
     let subscriptionsCache = [];
     let subscriptionLoadToken = 0;
     let nodeRefreshToken = 0;
@@ -2565,7 +2896,7 @@
         // 系统设置里的全局延迟链接生效时，这个输入框改了也会被覆盖，直接禁用并说明原因。
         const lockedByGlobal = probe.globalOverride === true;
         const targetAttrs = lockedByGlobal
-          ? 'disabled title="当前由系统设置的全局延迟测试链接统一控制"'
+          ? 'disabled title="当前使用「系统设置 → 订阅代理与测试」中的测试链接"'
           : '';
         return `<tr>
           <td class="project-schedule-name">${escapeHtml(project.name)}</td>
@@ -2691,8 +3022,8 @@
       allNodesCache = [];
       selectedNodeTags.clear();
       configNodes = [];
-      visibleConfigNodeNames = [];
-      selectedConfigNodeNames.clear();
+      visibleConfigNodeIDs = [];
+      selectedConfigNodeIDs.clear();
       subscriptionsCache = [];
       selectedSubscriptionURLs.clear();
       cachedBlacklistDuration = null;
@@ -2743,6 +3074,7 @@
 	  window._debugNodes = [];
 	  _savedCoreSnapshot = '';
 	  document.querySelector('#settingsTab form')?.reset();
+      updateSettingsChangeStatus();
       regionMapChartInst && regionMapChartInst.clear();
       const regionMapMetrics = document.getElementById('regionMapMetrics');
       if (regionMapMetrics) regionMapMetrics.textContent = '';
@@ -2778,7 +3110,7 @@
       if (activeTab && activeTab.id === 'subscriptionsTab') loadSubscriptionsPage();
       if (activeTab && activeTab.id === 'settingsTab') {
         loadSettingsPage();
-        startLogPolling();
+        updateSettingsLogPolling();
       }
       if (project && project.status === 'running') {
         await refresh();
@@ -2908,7 +3240,8 @@
       editingProjectID = project ? project.id : '';
       if (!project) await refreshProjectPortHints();
       document.getElementById('projectModalTitle').textContent = project ? '编辑项目' : '新建项目';
-      document.getElementById('projectSubmitBtn').textContent = project ? '保存' : '创建';
+      document.getElementById('projectSubmitBtn').textContent = project ? '保存修改' : '创建项目';
+      document.getElementById('projectIDHint').textContent = project ? '项目 ID 创建后固定。' : '以小写字母或数字开头，可包含连字符和下划线。';
       const idInput = document.getElementById('projectID');
       idInput.value = project ? project.id : '';
       idInput.readOnly = Boolean(project);
@@ -2918,33 +3251,75 @@
       document.getElementById('projectAutostart').checked = project ? project.autostart : true;
       applyProjectPortRecommendations(project);
       await populateSubscriptionCheckboxes(project ? project.settings : null);
-      document.getElementById('projectModalOverlay').classList.add('show');
-      setTimeout(() => document.getElementById(project ? 'projectName' : 'projectID').focus(), 0);
+      document.getElementById('projectPortAvailability').open = false;
+      selectProjectFormTab(document.getElementById('projectBasicTab'));
+      openSourceDialog('projectModalOverlay', project ? 'projectName' : 'projectID');
     }
+
+    function bindTabs(tablist, onSelect) {
+      const tabs = Array.from(tablist.querySelectorAll('[role=tab]'));
+      function select(tab) {
+        for (const item of tabs) {
+          const active = item === tab;
+          item.setAttribute('aria-selected', String(active));
+          item.tabIndex = active ? 0 : -1;
+          document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+        }
+        onSelect(tab);
+      }
+      for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => select(tab));
+        tab.addEventListener('keydown', event => {
+          const last = tabs.length - 1;
+          const next = {ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last}[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          select(tabs[next]);
+          tabs[next].focus();
+        });
+      }
+      return select;
+    }
+
+    const projectForm = document.getElementById('projectForm');
+    const selectProjectFormTab = bindTabs(projectForm.querySelector('[role=tablist]'), () => {
+      projectForm.querySelector('.modal-body').scrollTop = 0;
+    });
+
+    function revealProjectField(field) {
+      const panel = field.closest('[role=tabpanel]');
+      if (panel.hidden) selectProjectFormTab(document.getElementById(panel.getAttribute('aria-labelledby')));
+    }
+
+    // Native form validation runs before submit, even for inputs on another tab.
+    projectForm.addEventListener('invalid', event => {
+      if (event.target === projectForm.querySelector('input:invalid, select:invalid')) revealProjectField(event.target);
+      else event.preventDefault();
+    }, true);
 
     async function populateSubscriptionCheckboxes(settings) {
       const grid = document.getElementById('projectSubscriptionCheckboxes');
       if (!grid) return;
       projectExcludedNodeIDs = new Set((settings && settings.excluded_nodes) || []);
       projectNonSubscriptionNodeIDs = [];
+      const selected = settings?.selected_subscriptions || [];
+      const excluded = settings?.excluded_subscriptions || [];
+      const hint = document.getElementById('projectSubscriptionsHint');
       let subscriptions = [];
-      // Gather all subscription URLs from the source catalog.
       try {
-        const res = await nativeFetch('/api/subscriptions');
+        const res = await nativeFetch('/api/subscriptions?scope=global');
+        if (!res.ok) throw new Error('读取订阅目录失败');
         const data = await res.json();
         subscriptions = (data.global_items || data.items || []).map(item => ({
           url: item.url,
           name: item.name || item.url
         }));
-      } catch(e) {
-        // Fall back to current project's subscription list
-        const project = currentProject();
-        if (project && project.settings && project.settings.selected_subscriptions) {
-          subscriptions = project.settings.selected_subscriptions.map(url => ({url, name: url}));
-        }
+        hint.textContent = subscriptions.length ? '勾选此项目使用的订阅。在项目内添加的新订阅会自动关联。' : '暂无可选订阅。';
+      } catch {
+        // Preserve this form's saved membership when editing from another project.
+        subscriptions = [...new Set([...selected, ...excluded])].map(url => ({url, name: url}));
+        hint.textContent = subscriptions.length ? '订阅目录暂时无法读取，当前显示此项目已保存的订阅。' : '订阅目录暂时无法读取。';
       }
-      const selected = (settings && settings.selected_subscriptions) || [];
-      const excluded = (settings && settings.excluded_subscriptions) || [];
       const selectedMap = {};
       const excludedMap = {};
       selected.forEach(url => { selectedMap[url] = true; });
@@ -2953,10 +3328,10 @@
         const {url, name} = subscription;
         const checked = !excludedMap[url] && (selected.length === 0 || selectedMap[url]) ? 'checked' : '';
         const id = `subcheck-${i}`;
-        return `<div class="checkbox-row" title="${escapeHtml(url)}">
+        return `<label class="checkbox-row" title="${escapeHtml(url)}">
           <input type="checkbox" id="${id}" value="${escapeHtml(url)}" ${checked} />
-          <label for="${id}">${escapeHtml(name)}</label>
-        </div>`;
+          <span>${escapeHtml(name)}</span>
+        </label>`;
       }).join('');
 
       const nonSubscriptionSection = document.getElementById('projectNonSubscriptionNodesSection');
@@ -2976,15 +3351,15 @@
           nonSubscriptionCheckbox.checked = excludedCount < nodes.length;
           nonSubscriptionCheckbox.indeterminate = false;
           nonSubscriptionLabel.textContent = `非订阅节点（${nodes.length}个）`;
-          nonSubscriptionSection.style.display = 'block';
+          nonSubscriptionSection.hidden = false;
         } else {
           nonSubscriptionCheckbox.checked = false;
           nonSubscriptionCheckbox.indeterminate = false;
-          nonSubscriptionSection.style.display = 'none';
+          nonSubscriptionSection.hidden = true;
         }
       } catch (error) {
         projectNonSubscriptionNodeIDs = [];
-        nonSubscriptionSection.style.display = 'none';
+        nonSubscriptionSection.hidden = true;
       }
     }
 
@@ -2995,13 +3370,16 @@
 
     function closeProjectModal() {
       editingProjectID = '';
-      document.getElementById('projectModalOverlay').classList.remove('show');
+      closeSourceDialog('projectModalOverlay');
     }
 
     async function saveProject(event) {
       event.preventDefault();
       updateProjectPortHints();
-      if (!editingProjectID && document.querySelector('#projectModalOverlay .setting-input.port-conflict')) {
+      const conflict = projectForm.querySelector('.setting-input.port-conflict');
+      if (!editingProjectID && conflict) {
+        revealProjectField(conflict);
+        conflict.focus();
         showToast('请先更换被占用或重复的端口', 'error');
         return;
       }
@@ -3271,15 +3649,11 @@
       } else {
         disconnectDebugTraffic();
       }
-      if (name === 'settings') {
-        loadSettingsPage();
-        startLogPolling();
-      } else {
-        stopLogPolling();
-      }
+      if (name === 'settings') loadSettingsPage();
+      updateSettingsLogPolling();
     }
 
-    // 自动刷新常驻开启，周期由「系统设置 → 界面」的仪表盘刷新间隔决定。
+    // 自动刷新常驻开启，周期由「管理面板与界面」中的仪表盘刷新间隔决定。
     // 没有开关：页面初始化即启动，只有未通过鉴权时才临时停下，登录后重新拉起。
     function startAutoRefresh() {
       stopAutoRefresh();
@@ -4435,6 +4809,7 @@
               ${entryPortBadges ? `<span class="entry-port-badges">${entryPortBadges}</span>` : ''}
             </div>
             <div class="cell-trunc" style="font-size: 11px; color: var(--text-muted)" title="${escapeHtml(n.tag)}">${escapeHtml(n.tag)}</div>
+            ${n.route_fingerprint ? `<div class="upstream-hint">前置：${escapeHtml(n.upstream_name || '手动前置代理')}</div>` : n.project_probe ? '<div class="upstream-hint" title="存在前置配置时按各适用项目链路探测；全部成功才标为可用，延迟显示最大值">按项目链路探测</div>' : ''}
           </td>
           <td class="tt-mono">${n.port || '-'}</td>
           <td>${renderNodeLatency(n)}</td>
@@ -5231,7 +5606,7 @@
         const globalHint = '该订阅已在全局关闭，请先在全局视图开启';
         const enableBlocked = !item.enabled && (blocked || globalDisabled);
         const enableHint = globalDisabled ? globalHint : blockHint;
-        const modifyLabel = globalView ? '修改' : '全局修改';
+        const modifyLabel = globalView ? '编辑' : '全局编辑';
         // The toggle follows the current view: the global view closes the
         // subscription for every project, a project view only for itself.
         const toggleLabel = `${globalView ? '全局' : ''}${item.enabled ? '关闭' : '开启'}`;
@@ -5253,7 +5628,7 @@
         return `<tr>
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
           <td><span class="badge ${badge}" title="${escapeHtml(statusTitle)}">${label}</span>${channelBadge}</td>
-          <td><div class="cell-trunc" style="max-width:300px;font-weight:500" title="${escapeHtml(item.url)}">${escapeHtml(item.name || item.url)}</div><div class="cell-trunc tt-mono" style="max-width:300px;font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div></td>
+          <td><div class="cell-trunc" style="max-width:300px;font-weight:500" title="${escapeHtml(item.url)}">${escapeHtml(item.name || item.url)}</div><div class="cell-trunc tt-mono" style="max-width:300px;font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
           ${globalView ? `<td><div class="cell-trunc" style="max-width:220px" title="${escapeHtml(usedByText)}">${escapeHtml(usedByText)}</div></td>` : ''}
           <td class="tt-mono">${renderSubscriptionNodeCount(item)}</td>
           <td><div class="tt-mono">${traffic}</div><div style="font-size:11px;color:var(--text-muted)">${remaining}</div></td>
@@ -5282,26 +5657,33 @@
       return Number.isNaN(milliseconds) ? 0 : milliseconds;
     }
 
-    function showSubscriptionModal(rawURL='') {
+    async function showSubscriptionModal(rawURL='') {
+      if (!projectScopeInitialized) {
+        try { await loadProjects(); }
+        catch (error) { showToast(error.message, 'error'); return; }
+      }
       const isEdit = !!rawURL;
       const globalView = !currentProjectID;
 
-      document.getElementById('subscriptionModalTitle').textContent = isEdit
-        ? '修改全局订阅'
-        : (currentProjectID ? '添加全局订阅并加入当前项目' : '添加全局订阅');
+      document.getElementById('subscriptionModalTitle').textContent = isEdit ? '编辑订阅' : '添加订阅';
+      document.getElementById('subscriptionSubmitBtn').textContent = isEdit ? '保存修改' : '添加订阅';
+      document.getElementById('subscriptionScopeHint').textContent = isEdit ? '修改地址会影响所有关联项目。'
+        : globalView ? '地址将保存在全局订阅目录。' : `保存到全局目录，并加入「${currentProject()?.name || currentProjectID}」。`;
       document.getElementById('subscriptionURL').value = rawURL;
       document.getElementById('subscriptionOriginalURL').value = rawURL;
+      mountUpstreamEditor(document.getElementById('subscriptionUpstreamHost'), 'subscriptionUpstreamEditor', {kind:'subscription', keys:rawURL ? [rawURL] : []});
 
       const section = document.getElementById('subscriptionProjectSection');
       // 在全局视图下显示项目选择，或在编辑时显示
       const showPicker = globalView || isEdit;
-      section.style.display = showPicker ? 'block' : 'none';
+      section.hidden = !showPicker;
 
       if (showPicker) {
+        document.getElementById('subscriptionProjectSearch').value = '';
         populateSubscriptionProjectCheckboxes(rawURL);
       }
 
-      document.getElementById('subscriptionModalOverlay').classList.add('show');
+      openSourceDialog('subscriptionModalOverlay', 'subscriptionURL');
     }
 
     // 项目选择框只列出已启动（running）的项目：停止的项目拉不到订阅，
@@ -5339,26 +5721,14 @@
     function populateSubscriptionProjectCheckboxes(rawURL='') {
       const grid = document.getElementById('subscriptionProjectCheckboxes');
       const projects = selectableProjects();
-      if (!projects.length) {
-        grid.innerHTML = `<em style="font-size:12px;color:var(--text-muted);">${projectPickerEmptyHint()}</em>`;
-        return;
-      }
-
       // 已关联该订阅的项目（可能包含未启动、因而不在选择框里的项目）
-      const usedProjectIds = projectIdsUsedBySubscription(rawURL);
-
-      grid.innerHTML = projects.map((project, index) => {
-        const id = `subproj-${index}`;
-        const name = project.name || project.id;
-        // 在项目视图下自动选中当前项目，在编辑时选中已使用该订阅的项目
-        const isCurrentProject = project.id === currentProjectID;
-        const shouldCheck = (isCurrentProject && !rawURL) || usedProjectIds.includes(project.id);
-
-        return `<div class="checkbox-row" title="${escapeHtml(project.id)}">
-          <input type="checkbox" id="${id}" value="${escapeHtml(project.id)}" ${shouldCheck ? 'checked' : ''} />
-          <label for="${id}">${escapeHtml(name)}</label>
-        </div>`;
+      const used = new Set(projectIdsUsedBySubscription(rawURL));
+      grid.innerHTML = projects.map(project => {
+        const checked = used.has(project.id) || (!rawURL && project.id === currentProjectID);
+        return sourceProjectOption(project, checked);
       }).join('');
+      filterSourceProjects('subscription');
+      updateSubscriptionProjectSummary();
     }
 
     // 提交给服务端的项目列表 = 选择框里勾选的已启动项目 + 因未启动而不在选择框里、
@@ -5375,19 +5745,23 @@
       return selected;
     }
 
-    function toggleSubscriptionProjectPicker() {
-      const assign = document.getElementById('subscriptionAssignProjects').checked;
-      document.getElementById('subscriptionProjectPicker').style.display = assign ? 'block' : 'none';
-      document.getElementById('subscriptionProjectHint').textContent = assign
-        ? '仅勾选的项目会使用该订阅，其余项目将被显式排除。'
-        : '不改动项目关联：已设置为加载全部订阅的项目仍会自动使用该订阅。';
+    function updateSubscriptionProjectSummary() {
+      const total = updateSourceProjectCount('subscription');
+      document.getElementById('subscriptionProjectHint').textContent = total ? '仅列出已启动的项目。' : projectPickerEmptyHint();
     }
 
     async function handleSubscriptionSubmit(event) {
       event.preventDefault();
       const url = document.getElementById('subscriptionURL').value.trim();
       const originalURL = document.getElementById('subscriptionOriginalURL').value;
-      if (originalURL && currentProjectID && !confirm('修改订阅地址会影响所有项目，确定继续？')) return;
+      let upstreamDraft;
+      try {
+        upstreamDraft = changedUpstreamDraft('subscriptionUpstreamEditor');
+      } catch (error) {
+        showToast(error.message, 'error');
+        return;
+      }
+      if (originalURL && originalURL !== url && currentProjectID && !confirm('修改订阅地址会影响所有项目，确定继续？')) return;
       const project = currentProject();
       showFullscreenLoading(
         originalURL ? '修改订阅中...' : '添加订阅中...',
@@ -5403,14 +5777,24 @@
         scope: originalURL ? 'global' : (currentProjectID ? 'project' : 'global')
       };
 
+      if (upstreamDraft) payload.upstream = upstreamDraft;
       // 获取选中的项目列表
-      const globalView = !currentProjectID;
       const section = document.getElementById('subscriptionProjectSection');
-      if (section.style.display !== 'none') {
+      if (!section.hidden) {
         payload.projects = selectedSubscriptionProjectIds(originalURL || url);
       }
 
       try {
+        const sameMembership = !payload.projects || sameProjectSelection(payload.projects, projectIdsUsedBySubscription(originalURL));
+        if (originalURL === url && sameMembership) {
+          if (upstreamDraft) await saveEditedUpstream({...upstreamDraft, kind:'subscription', subscription_url:url});
+          closeSourceDialog('subscriptionModalOverlay');
+          if (upstreamDraft) {
+            showToast('订阅前置代理已保存');
+            await loadSubscriptionsPage();
+          }
+          return;
+        }
         const response = await fetch(globalScopePath('/api/subscriptions'), {
           method: originalURL ? 'PUT' : 'POST',
           headers: {'Content-Type':'application/json'},
@@ -5418,8 +5802,10 @@
         });
         const data = await response.json();
         if (!response.ok || data.error) throw new Error(data.error || '保存失败');
-        document.getElementById('subscriptionModalOverlay').classList.remove('show');
-        if (data.refresh_error) showToast(data.refresh_error, 'error'); else showToast('订阅已保存');
+        closeSourceDialog('subscriptionModalOverlay');
+        if (data.refresh_error) showToast(data.refresh_error, 'error');
+        else if (!originalURL && !currentProjectID) showToast('订阅已保存，在「订阅配置」中点击“更新”即可载入节点');
+        else showToast('订阅已保存');
         // The mutation response already contains the authoritative subscription
         // payload. Apply it immediately so the table reflects a newly added or
         // edited entry without waiting for a second request (which can briefly
@@ -5427,7 +5813,8 @@
         if (data && (Array.isArray(data.items) || Array.isArray(data.global_items))) {
           applyCurrentSubscriptionPayload(data);
         }
-        await loadSubscriptionsPage();
+        if (document.getElementById('manageTab').classList.contains('active')) await loadConfigNodes();
+        else await loadSubscriptionsPage();
         await refresh();
       } catch (error) {
         showToast(error.message, 'error');
@@ -5587,9 +5974,9 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || '加载节点失败');
         configNodes = data.nodes || [];
-        const availableNames = new Set(configNodes.map(node => String(node.name || '')));
-        for (const name of selectedConfigNodeNames) {
-          if (!availableNames.has(name)) selectedConfigNodeNames.delete(name);
+        const availableIDs = new Set(configNodes.map(node => node.id));
+        for (const id of selectedConfigNodeIDs) {
+          if (!availableIDs.has(id)) selectedConfigNodeIDs.delete(id);
         }
         syncConfigNodeFilterOptions();
         renderConfigNodes();
@@ -5647,11 +6034,11 @@
       const filteredNodes = nodes.map(item => item.node);
       const paging = paginateTableItems('configNodes', filteredNodes);
       const visibleNodes = paging.items;
-      visibleConfigNodeNames = visibleNodes.map(node => String(node.name || ''));
+      visibleConfigNodeIDs = visibleNodes.map(node => node.id);
       tbody.innerHTML = visibleNodes.map(n => `
-          <tr class="${selectedConfigNodeNames.has(String(n.name || '')) ? 'config-node-row-selected' : ''}">
-            <td class="config-node-select-cell"><input class="config-node-select" type="checkbox" ${selectedConfigNodeNames.has(String(n.name || '')) ? 'checked' : ''} onchange="toggleConfigNodeSelection('${escapeAttrJs(n.name)}', this.checked, this)" aria-label="选择节点 ${escapeHtml(n.name)}" /></td>
-            <td><strong class="cell-trunc" style="display:inline-block;vertical-align:bottom" title="${escapeHtml(n.name)}">${escapeHtml(n.name)}</strong></td>
+          <tr class="${selectedConfigNodeIDs.has(n.id) ? 'config-node-row-selected' : ''}">
+            <td class="config-node-select-cell"><input class="config-node-select" type="checkbox" ${selectedConfigNodeIDs.has(n.id) ? 'checked' : ''} onchange="toggleConfigNodeSelection('${escapeAttrJs(n.id)}', this.checked, this)" aria-label="选择节点 ${escapeHtml(n.name)}" /></td>
+            <td><strong class="cell-trunc" style="display:inline-block;vertical-align:bottom" title="${escapeHtml(n.name)}">${escapeHtml(n.name)}</strong>${n.upstream_summary ? `<div class="upstream-hint">前置：${escapeHtml(n.upstream_summary)}</div>` : ''}</td>
             <td class="tt-mono cell-trunc cell-trunc-uri" title="${escapeHtml(n.uri)}">${escapeHtml(n.uri)}</td>
             <td>${renderConfigNodeSource(n)}</td>
             <td>${renderConfigNodeStatus(n.status)}</td>
@@ -5671,32 +6058,33 @@
 
     function updateConfigNodeSelectionUI() {
       const selectAll = document.getElementById('configNodeSelectAll');
-      const selectedVisibleCount = visibleConfigNodeNames.reduce(
-        (count, name) => count + (selectedConfigNodeNames.has(name) ? 1 : 0), 0
+      const selectedVisibleCount = visibleConfigNodeIDs.reduce(
+        (count, id) => count + (selectedConfigNodeIDs.has(id) ? 1 : 0), 0
       );
       if (selectAll) {
-        selectAll.checked = visibleConfigNodeNames.length > 0 && selectedVisibleCount === visibleConfigNodeNames.length;
-        selectAll.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleConfigNodeNames.length;
-        selectAll.disabled = visibleConfigNodeNames.length === 0;
+        selectAll.checked = visibleConfigNodeIDs.length > 0 && selectedVisibleCount === visibleConfigNodeIDs.length;
+        selectAll.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleConfigNodeIDs.length;
+        selectAll.disabled = visibleConfigNodeIDs.length === 0;
       }
-      const count = selectedConfigNodeNames.size;
+      const count = selectedConfigNodeIDs.size;
       const countElement = document.getElementById('configNodeSelectedCount');
       const deleteButton = document.getElementById('configNodeBatchDeleteBtn');
       if (countElement) countElement.textContent = count;
       if (deleteButton) deleteButton.disabled = count === 0;
+      document.getElementById('configNodeBatchEditBtn').disabled = count === 0;
     }
 
-    function toggleConfigNodeSelection(name, checked, checkbox) {
-      if (checked) selectedConfigNodeNames.add(name);
-      else selectedConfigNodeNames.delete(name);
+    function toggleConfigNodeSelection(id, checked, checkbox) {
+      if (checked) selectedConfigNodeIDs.add(id);
+      else selectedConfigNodeIDs.delete(id);
       checkbox?.closest('tr')?.classList.toggle('config-node-row-selected', checked);
       updateConfigNodeSelectionUI();
     }
 
     function toggleAllVisibleConfigNodes(checked) {
-      visibleConfigNodeNames.forEach(name => {
-        if (checked) selectedConfigNodeNames.add(name);
-        else selectedConfigNodeNames.delete(name);
+      visibleConfigNodeIDs.forEach(id => {
+        if (checked) selectedConfigNodeIDs.add(id);
+        else selectedConfigNodeIDs.delete(id);
       });
       renderConfigNodes();
     }
@@ -5723,21 +6111,65 @@
       }
     }
 
+    let sourceDialogOpener;
+
+    function openSourceDialog(id, fieldID) {
+      const overlay = document.getElementById(id);
+      sourceDialogOpener = document.activeElement;
+      overlay.classList.add('show');
+      overlay.querySelector('.modal-body').scrollTop = 0;
+      const focusTarget = matchMedia('(pointer: coarse)').matches ? overlay.querySelector('h2') : document.getElementById(fieldID);
+      focusTarget.focus({preventScroll: true});
+    }
+
+    function closeSourceDialog(id) {
+      document.getElementById(id).classList.remove('show');
+      if (sourceDialogOpener?.isConnected) sourceDialogOpener.focus({preventScroll: true});
+    }
+
+    for (const dialog of document.querySelectorAll('.source-dialog')) {
+      dialog.addEventListener('keydown', event => {
+        if (event.isComposing || event.defaultPrevented) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          dialog.querySelector('.dialog-close').click();
+        } else if (event.key === 'Tab') {
+          const controls = Array.from(dialog.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, summary'))
+            .filter(el => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert]'));
+          const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+          if (document.activeElement === edge || (event.shiftKey && document.activeElement === dialog.querySelector('h2'))) {
+            event.preventDefault();
+            (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
+          }
+        }
+      });
+    }
+
+    function updateSourceProjectCount(prefix) {
+      const grid = document.getElementById(prefix + 'ProjectCheckboxes');
+      const total = grid.querySelectorAll('input').length;
+      const selected = grid.querySelectorAll('input:checked').length;
+      document.getElementById(prefix + 'ProjectCount').textContent = total ? `已选 ${selected} / ${total}` : '';
+      document.getElementById(prefix + 'ProjectActions').hidden = !total;
+      return total;
+    }
+
     function nodeModalImportMode() {
-      return Boolean(document.getElementById('nodeModeImportBtn')?.classList.contains('active'));
+      return !document.getElementById('nodeImportFields').hidden;
     }
 
     function setNodeModalMode(mode) {
       const isImport = mode === 'import';
-      document.getElementById('nodeSingleFields').style.display = isImport ? 'none' : 'block';
-      document.getElementById('nodeImportFields').style.display = isImport ? 'block' : 'none';
+      document.getElementById('nodeSingleFields').hidden = isImport;
+      document.getElementById('nodeImportFields').hidden = !isImport;
       // 隐藏字段仍会参与原生表单校验，用 disabled 让非当前模式的必填项退出校验。
       document.getElementById('nodeUri').disabled = isImport;
       document.getElementById('nodeImportContent').disabled = !isImport;
-      document.getElementById('nodeModeSingleBtn').classList.toggle('active', !isImport);
-      document.getElementById('nodeModeImportBtn').classList.toggle('active', isImport);
-      const submitBtn = document.getElementById('nodeSubmitBtn');
-      if (submitBtn) submitBtn.textContent = isImport ? '导入并重载' : '保存';
+      for (const button of document.querySelectorAll('#nodeModeSwitch button')) {
+        const active = button.getAttribute('aria-controls') === (isImport ? 'nodeImportFields' : 'nodeSingleFields');
+        button.setAttribute('aria-pressed', String(active));
+      }
+      document.getElementById('nodeSubmitBtn').textContent = isImport ? '导入并重载' : isEditMode ? '保存修改' : '添加节点';
       updateNodeProjectSection();
     }
 
@@ -5750,7 +6182,7 @@
       if (!section) return;
       // 共享节点才谈得上项目范围：编辑项目本地节点时隐藏该区域。
       const show = isEditMode ? editingNodeShared : true;
-      section.style.display = show ? 'block' : 'none';
+      section.hidden = !show;
       if (!show) return;
       let selected;
       if (isEditMode) {
@@ -5769,89 +6201,102 @@
       const grid = document.getElementById('nodeProjectCheckboxes');
       if (!grid) return;
       const projects = nodeProjectPickerProjects();
-      if (!projects.length) {
-        grid.innerHTML = '<em style="font-size:12px;color:var(--text-muted);">暂无项目，节点将只保留在全局目录</em>';
-        updateNodeProjectSummary();
-        return;
-      }
       const defaults = currentProjectID ? [currentProjectID] : [];
       const chosen = new Set((Array.isArray(selectedIDs) ? selectedIDs : defaults).map(value => String(value)));
-      grid.innerHTML = projects.map((project, index) => {
-        const id = `nodeproj-${index}`;
-        const name = project.name || project.id;
-        const checked = chosen.has(String(project.id));
+      grid.innerHTML = projects.map(project => {
         const suffix = project.id === currentProjectID ? '（当前项目）' : '';
-        return `<div class="checkbox-row" title="${escapeHtml(project.id)}">
-          <input type="checkbox" class="node-project-checkbox" id="${id}" value="${escapeHtml(project.id)}" onchange="updateNodeProjectSummary()" ${checked ? 'checked' : ''} />
-          <label for="${id}">${escapeHtml(name)}${suffix}</label>
-        </div>`;
+        return sourceProjectOption(project, chosen.has(String(project.id)), suffix);
       }).join('');
+      filterSourceProjects('node');
       updateNodeProjectSummary();
+    }
+
+    function sourceProjectOption(project, checked, suffix = '') {
+      const name = project.name || project.id;
+      const searchText = (name + '\n' + project.id).toLowerCase();
+      return `<label class="checkbox-row" title="${escapeHtml(project.id)}" data-search="${escapeHtml(searchText)}">
+        <input type="checkbox" value="${escapeHtml(project.id)}" ${checked ? 'checked' : ''} />
+        <span>${escapeHtml(name + suffix)}</span>
+      </label>`;
+    }
+
+    function filterSourceProjects(prefix) {
+      const search = document.getElementById(prefix + 'ProjectSearch');
+      const list = document.getElementById(prefix + 'ProjectList');
+      const grid = document.getElementById(prefix + 'ProjectCheckboxes');
+      const query = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const row of grid.children) {
+        row.hidden = !row.dataset.search.includes(query);
+        if (!row.hidden) matches++;
+      }
+      grid.hidden = !matches;
+      search.hidden = list.hidden = !grid.childElementCount;
+      list.scrollTop = 0;
+      document.getElementById(prefix + 'ProjectEmpty').hidden = !query || matches > 0;
+      for (const button of document.getElementById(prefix + 'ProjectActions').querySelectorAll('button')) {
+        button.querySelector('span').hidden = !query;
+        button.disabled = !matches;
+      }
+    }
+
+    for (const prefix of ['node', 'subscription']) {
+      const search = document.getElementById(prefix + 'ProjectSearch');
+      search.addEventListener('input', () => filterSourceProjects(prefix));
+      search.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+        } else if (event.key === 'Escape' && search.value) {
+          event.preventDefault();
+          search.value = '';
+          filterSourceProjects(prefix);
+        }
+      });
     }
 
     // 选中数量与规则提示。全局视图没有默认项目，必须至少选一个；项目视图默认当前项目。
     function updateNodeProjectSummary() {
-      const hint = document.getElementById('nodeProjectHint');
-      if (!hint) return;
-      const projects = nodeProjectPickerProjects();
-      if (!projects.length) {
-        hint.textContent = '当前没有可选择的项目；节点会保留在全局节点定义中，可供以后创建的项目使用。';
-        return;
-      }
-      const selected = selectedNodeProjectIDs().length;
-      const scopeHint = isEditMode
-        ? '保存后未勾选的项目将不再使用该节点'
-        : (currentProjectID
-          ? '默认选中当前项目，可追加其他项目'
-          : '全局视图下必须至少选择一个项目');
-      const tail = isEditMode ? '。' : '；未勾选的项目不会使用该节点。';
-      hint.textContent = `已选 ${selected} / ${projects.length} 个项目 · ${scopeHint}${tail}`;
+      const total = updateSourceProjectCount('node');
+      document.getElementById('nodeProjectHint').textContent = !total ? '暂无项目，节点将保存在全局目录。'
+        : isEditMode ? '取消勾选会从该项目移除节点。' : '至少选择一个项目。';
     }
 
     function selectedNodeProjectIDs() {
-      return Array.from(
-        document.querySelectorAll('#nodeProjectCheckboxes input[type="checkbox"]')
-      ).filter(checkbox => checkbox.checked).map(checkbox => checkbox.value);
+      return Array.from(document.querySelectorAll('#nodeProjectCheckboxes input:checked'), checkbox => checkbox.value);
     }
 
-    function selectAllNodeProjects() {
-      document.querySelectorAll('#nodeProjectCheckboxes input[type="checkbox"]').forEach(checkbox => {
-        checkbox.checked = true;
+    function setVisibleSourceProjects(prefix, action) {
+      const grid = document.getElementById(prefix + 'ProjectCheckboxes');
+      grid.querySelectorAll('label:not([hidden]) input').forEach(checkbox => {
+        checkbox.checked = action === 'invert' ? !checkbox.checked : action === 'select';
       });
-      updateNodeProjectSummary();
+      updateSourceProjectCount(prefix);
     }
 
-    function clearAllNodeProjects() {
-      document.querySelectorAll('#nodeProjectCheckboxes input[type="checkbox"]').forEach(checkbox => {
-        checkbox.checked = false;
-      });
-      updateNodeProjectSummary();
-    }
-
-    function showAddNodeModal() {
-      nodeModalToken++;
+    async function showAddNodeModal() {
+      const token = ++nodeModalToken;
+      if (!projectsCache.length) {
+        try { await loadProjects(); }
+        catch (error) { showToast(error.message || '加载节点项目范围失败', 'error'); }
+        if (token !== nodeModalToken) return;
+      }
       isEditMode=false;
       editingNodeProjectIDs = null;
       editingNodeShared = false;
       document.getElementById('nodeModalTitle').textContent='添加节点';
-      document.getElementById('nodeModeSwitch').style.display='flex';
+      document.getElementById('nodeModeSwitch').hidden = false;
+      document.getElementById('nodeFromSubscription').hidden = false;
       document.getElementById('nodeName').value='';
       document.getElementById('nodeUri').value='';
       document.getElementById('nodeEditName').value='';
       document.getElementById('nodeImportFile').value='';
       document.getElementById('nodeImportContent').value='';
+      document.getElementById('nodeProjectSearch').value='';
       document.getElementById('nodeProjectCheckboxes').innerHTML='';
+      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor');
       setNodeModalMode('single');
-      if (!projectsCache.length) {
-        loadProjects()
-          .then(() => {
-            if (document.getElementById('nodeModalOverlay').classList.contains('show') && !isEditMode) {
-              updateNodeProjectSection();
-            }
-          })
-          .catch(() => {});
-      }
-      document.getElementById('nodeModalOverlay').classList.add('show');
+      openSourceDialog('nodeModalOverlay', 'nodeUri');
     }
 
     // 编辑前先读取节点当前可用的项目，避免用默认值覆盖已有范围。
@@ -5859,6 +6304,8 @@
       const n = configNodes.find(x => x.name === name);
       if (!n) return;
       const token = ++nodeModalToken;
+      const scope = currentProjectID;
+      let inherited = {};
       let projectIDs = [];
       let shared = false;
       try {
@@ -5866,23 +6313,29 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || '加载节点项目范围失败');
         shared = Boolean(data.shared);
+        inherited = data.subscription_upstreams || {};
         projectIDs = Array.isArray(data.project_ids) ? data.project_ids : [];
       } catch (error) {
         if (token === nodeModalToken) showToast(error.message || '加载节点项目范围失败', 'error');
         return;
       }
-      if (token !== nodeModalToken) return;
+      if (token !== nodeModalToken || currentProjectID !== scope) return;
       isEditMode = true;
       editingNodeShared = shared;
       editingNodeProjectIDs = projectIDs;
+      document.getElementById('nodeProjectSearch').value = '';
       document.getElementById('nodeProjectCheckboxes').innerHTML = '';
       document.getElementById('nodeModalTitle').textContent = '编辑节点';
-      document.getElementById('nodeModeSwitch').style.display = 'none';
+      document.getElementById('nodeModeSwitch').hidden = true;
+      document.getElementById('nodeFromSubscription').hidden = true;
+      document.getElementById('nodeName').defaultValue = n.name;
       document.getElementById('nodeName').value = n.name;
+      document.getElementById('nodeUri').defaultValue = n.uri;
       document.getElementById('nodeUri').value = n.uri;
       document.getElementById('nodeEditName').value = n.name;
+      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor', {scope, keys:[n.id], inherited});
       setNodeModalMode('single');
-      document.getElementById('nodeModalOverlay').classList.add('show');
+      openSourceDialog('nodeModalOverlay', 'nodeUri');
     }
 
     function handleNodeFormSubmit(event) {
@@ -5896,21 +6349,34 @@
       const scopeEditable = !isEditMode || editingNodeShared;
       const requiresProject = projects.length > 0 && scopeEditable;
       const projectIDs = requiresProject ? selectedNodeProjectIDs() : [];
-      if (requiresProject && projectIDs.length === 0) {
-        showToast('请至少选择一个项目', 'error');
-        return;
-      }
       const p = { name: document.getElementById('nodeName').value, uri: document.getElementById('nodeUri').value };
       if (requiresProject) p.project_ids = projectIDs;
       try {
+        const draft = changedUpstreamDraft('nodeUpstreamEditor');
+        if (isEditMode) {
+          const sameNode = p.name === document.getElementById('nodeName').defaultValue && p.uri === document.getElementById('nodeUri').defaultValue;
+          if (sameNode && (!requiresProject || sameProjectSelection(projectIDs, editingNodeProjectIDs))) {
+            if (draft) {
+              const state = upstreamEditors.get('nodeUpstreamEditor');
+              await saveEditedUpstream({...draft, kind:'node', node_ids:state.keys});
+              showToast('节点前置代理已保存');
+              await loadConfigNodes();
+            }
+            closeSourceDialog('nodeModalOverlay');
+            return;
+          }
+        }
+        if (draft) p.upstream = draft;
+        if (requiresProject && !projectIDs.length) throw new Error('请至少选择一个项目');
         const editName = document.getElementById('nodeEditName').value;
         const url = globalScopePath(isEditMode ? '/api/nodes/config/'+encodeURIComponent(editName) : '/api/nodes/config');
         const method = isEditMode ? 'PUT' : 'POST';
         const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(p)});
 		const d = await r.json();
 		if(r.ok) {
-		  document.getElementById('nodeModalOverlay').classList.remove('show');
-		  if(d.reload_error) showToast(`节点已保存，但自动重载失败：${d.reload_error}`, 'error');
+		  closeSourceDialog('nodeModalOverlay');
+		  const reloadError = d.reload_error || d.shared_reload_error;
+		  if(reloadError) showToast(`节点已保存，但自动重载失败：${reloadError}`, 'error');
 		  else if(d.scope_warning) showToast(`节点已保存，但${d.scope_warning}`, 'error');
 		  else showToast(d.message || '节点已保存并生效');
 		  await loadConfigNodes();
@@ -5921,10 +6387,10 @@
       } catch(e){ showToast(e.message || '加载节点失败', 'error'); }
     }
     async function deleteSelectedConfigNodes() {
-      const availableNames = new Set(configNodes.map(node => String(node.name || '')));
-      const names = [...selectedConfigNodeNames].filter(name => availableNames.has(name));
+      const selected = configNodes.filter(node => selectedConfigNodeIDs.has(node.id));
+      const names = selected.map(node => node.name);
       if (!names.length) {
-        selectedConfigNodeNames.clear();
+        selectedConfigNodeIDs.clear();
         updateConfigNodeSelectionUI();
         showToast('请先选择要删除的节点', 'error');
         return;
@@ -5949,7 +6415,7 @@
         });
         const data = await response.json();
         if (!response.ok || data.error) throw new Error(data.error || '批量删除失败');
-        names.forEach(name => selectedConfigNodeNames.delete(name));
+        selected.forEach(node => selectedConfigNodeIDs.delete(node.id));
         const reloadError = data.reload_error || data.shared_reload_error;
         if (reloadError) showToast(`${data.message || '节点已删除'}：${reloadError}`, 'error');
         else showToast(data.message || `已删除 ${data.deleted_count || names.length} 个节点`);
@@ -6083,6 +6549,8 @@
       if (projects.length) payload.project_ids = projectIDs;
       showFullscreenLoading('导入节点中...', '正在解析配置并重载节点池');
       try {
+        const draft = changedUpstreamDraft('nodeUpstreamEditor');
+        if (draft) payload.upstream = draft;
         const response = await fetch(globalScopePath('/api/nodes/import'), {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -6090,10 +6558,11 @@
         });
         const data = await response.json();
         if (!response.ok || data.error) throw new Error(data.error || '导入失败');
-        document.getElementById('nodeModalOverlay').classList.remove('show');
+        closeSourceDialog('nodeModalOverlay');
         const skipped = data.skipped ? `，跳过 ${data.skipped} 个重复或无效节点` : '';
-        if (data.reload_error) {
-          showToast(`已导入 ${data.added || 0} 个节点，但重载失败：${data.reload_error}`, 'error');
+        const reloadError = data.reload_error || data.shared_reload_error;
+        if (reloadError) {
+          showToast(`已导入 ${data.added || 0} 个节点，但重载失败：${reloadError}`, 'error');
         } else {
           showToast(`已导入 ${data.added || 0} 个节点${skipped}`);
         }
@@ -6311,6 +6780,37 @@
       }
     }
 
+    const settingsSaveButton = document.getElementById('settingsSaveBtn');
+    const settingsForm = document.getElementById('systemSettingsForm');
+    const settingsPage = settingsForm.closest('.settings-page');
+    const selectSettingsTab = bindTabs(settingsPage.querySelector('.settings-tabs'), () => {
+      document.querySelector('.content').scrollTop = 0;
+      updateSettingsLogPolling();
+    });
+
+    function updateSettingsChangeStatus() {
+      const status = document.getElementById('settingsChangeStatus');
+      const dirty = _savedCoreSnapshot && _savedCoreSnapshot !== _buildCoreSnapshot();
+      const message = dirty ? '有未保存的更改' : '';
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    settingsPage.addEventListener('input', event => {
+      if (event.target.form === settingsForm) updateSettingsChangeStatus();
+    });
+    // The shared save button validates controls on both tabs. Reveal the first
+    // invalid control before the browser focuses it and displays its message.
+    settingsPage.addEventListener('invalid', event => {
+      if (event.target.form !== settingsForm) return;
+      const firstInvalid = Array.from(settingsForm.elements).find(field => field.willValidate && !field.validity.valid);
+      if (event.target !== firstInvalid) {
+        event.preventDefault();
+        return;
+      }
+      const panel = event.target.closest('[role=tabpanel]');
+      if (panel.hidden) selectSettingsTab(document.getElementById(panel.getAttribute('aria-labelledby')));
+    }, true);
+
     async function loadSettingsPage() {
       try {
         const response = await nativeFetch('/api/system/settings');
@@ -6324,7 +6824,6 @@
         document.getElementById('settingMgmtPassword').value = management.password || '';
         document.getElementById('settingProxyURL').value = proxy.url || '';
         document.getElementById('settingProxyEnabled').checked = !!proxy.enabled;
-        document.getElementById('settingProxyTestTarget').value = proxy.test_target || '';
         document.getElementById('settingProbeTarget').value = latencyTest.target || '';
         document.getElementById('settingProbeOverride').checked = latencyTest.enabled !== false;
         const proxyResultEl = document.getElementById('proxyTestResult');
@@ -6339,6 +6838,7 @@
         document.getElementById('settingUiRefreshInterval').value =
           parseGoDurationSeconds(uiCfg.refresh_interval, DEFAULT_DASHBOARD_REFRESH_MS / 1000);
         _savedCoreSnapshot = _buildCoreSnapshot();
+        updateSettingsChangeStatus();
       } catch (error) {
         showToast(error.message, 'error');
       }
@@ -6382,7 +6882,6 @@
         mgmt_password: document.getElementById('settingMgmtPassword').value,
         proxy_enabled: document.getElementById('settingProxyEnabled').checked,
         proxy_url: document.getElementById('settingProxyURL').value,
-        proxy_test_target: document.getElementById('settingProxyTestTarget').value,
         probe_override: document.getElementById('settingProbeOverride').checked,
         probe_target: document.getElementById('settingProbeTarget').value,
         log_output: document.getElementById('settingLogOutput').value,
@@ -6395,7 +6894,8 @@
     }
     function toggleLogFileSettings() {
       const output = document.getElementById('settingLogOutput').value;
-      document.getElementById('logFileSettings').style.display = output === 'file' ? 'grid' : 'none';
+      const fields = document.getElementById('logFileSettings');
+      fields.hidden = fields.disabled = output !== 'file';
     }
 
     // testSystemProxy verifies the address currently typed in the field, so an
@@ -6409,13 +6909,12 @@
       btn.disabled = true; btn.textContent = '测试中...';
       resultEl.textContent = ''; resultEl.style.color = 'var(--text-muted)';
       try {
-        const body = {url};
-        const target = document.getElementById('settingProxyTestTarget').value.trim();
-        if (target) body.target = target;
+        const field = document.getElementById('settingProbeTarget');
+        const target = field.value.trim() || field.placeholder;
         const response = await nativeFetch('/api/system/proxy/test', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(body),
+          body: JSON.stringify({url, target}),
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
@@ -6435,14 +6934,15 @@
 
     async function handleSettingsSave(e) {
       e.preventDefault();
-      const saveBtn = e.target.querySelector('button[type="submit"]');
+      const saveBtn = settingsSaveButton;
+      if (saveBtn.disabled) return;
       const originalText = saveBtn.textContent;
       const currentCoreSnapshot = _buildCoreSnapshot();
-      const coreChanged = currentCoreSnapshot !== _savedCoreSnapshot;
-      if (!coreChanged) {
+      if (currentCoreSnapshot === _savedCoreSnapshot) {
         showToast('配置未变更'); return;
       }
-      saveBtn.disabled = true; saveBtn.textContent = '保存中...'; saveBtn.style.opacity = '0.6';
+      saveBtn.disabled = true; saveBtn.textContent = '保存中…';
+      const refreshSeconds = Number(document.getElementById('settingUiRefreshInterval').value) || 10;
       const payload = {
         management: {
           listen: document.getElementById('settingMgmtListen').value.trim(),
@@ -6451,7 +6951,6 @@
         proxy: {
           enabled: document.getElementById('settingProxyEnabled').checked,
           url: document.getElementById('settingProxyURL').value.trim(),
-          test_target: document.getElementById('settingProxyTestTarget').value.trim(),
         },
         latency_test: {
           enabled: document.getElementById('settingProbeOverride').checked,
@@ -6465,24 +6964,23 @@
           compress: document.getElementById('settingLogCompress').checked,
         },
         ui: {
-          refresh_interval: `${parseInt(document.getElementById('settingUiRefreshInterval').value, 10) || 10}s`,
+          refresh_interval: `${refreshSeconds}s`,
         }
       };
       try {
-        let needRestart = false;
-        if (coreChanged) {
-          const response = await nativeFetch('/api/system/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error || '保存失败');
-          needRestart = !!data.need_restart;
-          _savedCoreSnapshot = currentCoreSnapshot;
-          applyDashboardRefreshMs((parseInt(document.getElementById('settingUiRefreshInterval').value, 10) || 10) * 1000);
-        }
-        showToast(needRestart ? '系统设置已保存，服务配置重启后生效' : '系统设置已保存');
+        const response = await nativeFetch('/api/system/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || '保存失败');
+        _savedCoreSnapshot = currentCoreSnapshot;
+        applyDashboardRefreshMs(refreshSeconds * 1000);
+        showToast(data.need_restart ? '系统设置已保存，服务配置重启后生效' : '系统设置已保存');
       } catch (error) {
         showToast(error.message, 'error');
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = originalText;
+        updateSettingsChangeStatus();
       }
-      saveBtn.disabled = false; saveBtn.textContent = originalText; saveBtn.style.opacity = '1';
     }
 
     let logPollInterval = null;
@@ -6505,9 +7003,13 @@
     function filterConsoleLogs() {
       renderConsoleLogView(false);
     }
-    function startLogPolling() {
-      pollLogs();
-      if (!logPollInterval) logPollInterval = setInterval(pollLogs, 2000);
+    function updateSettingsLogPolling() {
+      if (!document.getElementById('settingsTab').classList.contains('active') || document.getElementById('settingsActivityPanel').hidden) {
+        stopLogPolling();
+      } else if (!logPollInterval) {
+        pollLogs();
+        logPollInterval = setInterval(pollLogs, 2000);
+      }
     }
     function stopLogPolling() {
       if (logPollInterval) { clearInterval(logPollInterval); logPollInterval = null; }
@@ -7050,15 +7552,7 @@
       await fetchSubscriptions();
     }
 
-    // ========== 订阅项目选择功能 ==========
-    function selectAllSubscriptionProjects() {
-      document.querySelectorAll('#subscriptionProjectCheckboxes input[type="checkbox"]').forEach(cb => cb.checked = true);
-    }
-
-    function invertSubscriptionProjects() {
-      document.querySelectorAll('#subscriptionProjectCheckboxes input[type="checkbox"]').forEach(cb => cb.checked = !cb.checked);
-    }
-
   </script>
+<script src="/assets/upstream.js?v={{upstreamJSVersion}}"></script>
 </body>
 </html>

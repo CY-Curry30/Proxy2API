@@ -24,9 +24,9 @@ type CatalogRuntime struct {
 	parentCtx        context.Context
 	sharedCfg        *config.Config
 	sharedMu         *sync.RWMutex
-	ports            *PortRegistry
 	syncShared       func() error
 	probeCoordinator *monitor.ProbeCoordinator
+	catalogProbes    func() monitor.CatalogProbeResolver
 
 	lifecycleMu sync.Mutex
 	mu          sync.RWMutex
@@ -58,11 +58,11 @@ func WithCatalogGlobalProbeTarget(provider func() string) CatalogOption {
 	return func(r *CatalogRuntime) { r.globalProbeTarget = provider }
 }
 
-func NewCatalogRuntime(parent context.Context, shared *config.Config, sharedMu *sync.RWMutex, ports *PortRegistry, syncShared func() error, opts ...CatalogOption) *CatalogRuntime {
+func NewCatalogRuntime(parent context.Context, shared *config.Config, sharedMu *sync.RWMutex, syncShared func() error, opts ...CatalogOption) *CatalogRuntime {
 	if parent == nil {
 		parent = context.Background()
 	}
-	runtime := &CatalogRuntime{parentCtx: parent, sharedCfg: shared, sharedMu: sharedMu, ports: ports, syncShared: syncShared}
+	runtime := &CatalogRuntime{parentCtx: parent, sharedCfg: shared, sharedMu: sharedMu, syncShared: syncShared}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(runtime)
@@ -80,32 +80,11 @@ func (r *CatalogRuntime) Start() error {
 	if alreadyRunning {
 		return nil
 	}
-	if r.sharedCfg == nil || r.ports == nil {
+	if r.sharedCfg == nil {
 		return errors.New("共享目录未初始化")
 	}
 
-	listenerPort, err := r.ports.NextAvailable(49152)
-	if err != nil {
-		return fmt.Errorf("分配共享目录探测端口: %w", err)
-	}
-	if err := r.ports.Claim(sharedCatalogID, listenerPort, "shared catalog probe listener"); err != nil {
-		return err
-	}
-	claimed := true
-	defer func() {
-		if claimed {
-			r.ports.Release(sharedCatalogID)
-		}
-	}()
-	clashPort, err := r.ports.NextAvailable(listenerPort + 1)
-	if err != nil {
-		return fmt.Errorf("分配共享目录内部端口: %w", err)
-	}
-	if err := r.ports.Claim(sharedCatalogID, clashPort, "shared catalog traffic API"); err != nil {
-		return err
-	}
-
-	cfg := r.catalogConfig(listenerPort, clashPort)
+	cfg := r.catalogConfig()
 	ctx, cancel := context.WithCancel(r.parentCtx)
 	monitorCfg := monitor.Config{
 		Enabled:          false,
@@ -115,6 +94,7 @@ func (r *CatalogRuntime) Start() error {
 		ProbeConcurrency: cfg.ProbeConcurrencyOrDefault(),
 		ProbeCoordinator: r.probeCoordinator,
 		ProbeOwner:       sharedCatalogID,
+		CatalogProbes:    r.catalogProbes,
 		SkipCertVerify:   cfg.SkipCertVerify,
 	}
 	boxMgr := boxmgr.New(
@@ -162,7 +142,6 @@ func (r *CatalogRuntime) Start() error {
 	r.subView = view
 	r.cancel = cancel
 	r.mu.Unlock()
-	claimed = false
 	return nil
 }
 
@@ -189,7 +168,6 @@ func (r *CatalogRuntime) Stop() error {
 	if boxMgr != nil {
 		closeErr = boxMgr.Close()
 	}
-	r.ports.Release(sharedCatalogID)
 	return closeErr
 }
 
@@ -202,7 +180,7 @@ func (r *CatalogRuntime) ReloadFromShared() error {
 	if boxMgr == nil || cfg == nil {
 		return r.Start()
 	}
-	next := r.catalogConfig(cfg.Listener.Port, cfg.ClashAPIPort)
+	next := r.catalogConfig()
 	if err := boxMgr.ReloadWithPortMap(next, boxMgr.CurrentPortMap()); err != nil {
 		return err
 	}
@@ -230,6 +208,37 @@ func (r *CatalogRuntime) ReloadIfRunning() error {
 		return nil
 	}
 	return r.ReloadFromShared()
+}
+
+// A project route edit only changes the catalog's probe paths. Reload its
+// active node snapshot without opening any proxy listeners.
+func (r *CatalogRuntime) reloadUpstreamRoutes(ctx context.Context) error {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+	r.mu.RLock()
+	manager := r.boxMgr
+	r.mu.RUnlock()
+	if manager == nil {
+		return nil
+	}
+	return manager.TriggerReload(ctx)
+}
+
+// Only a catalog with project-specific probe paths needs rebuilding when the
+// set of projects or their source membership changes.
+func (r *CatalogRuntime) reloadProjectProbes() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	manager := r.boxMgr
+	r.mu.RUnlock()
+	if manager != nil {
+		if m := manager.MonitorManager(); m != nil && m.HasCatalogProbes() {
+			return r.ReloadIfRunning()
+		}
+	}
+	return nil
 }
 
 // syncCatalogPauseState copies the shared close lists onto the subscription
@@ -281,7 +290,7 @@ func (r *CatalogRuntime) Binding() (monitor.ProjectBinding, error) {
 	}, nil
 }
 
-func (r *CatalogRuntime) catalogConfig(listenerPort, clashPort uint16) *config.Config {
+func (r *CatalogRuntime) catalogConfig() *config.Config {
 	if r.sharedMu != nil {
 		r.sharedMu.RLock()
 		defer r.sharedMu.RUnlock()
@@ -291,13 +300,11 @@ func (r *CatalogRuntime) catalogConfig(listenerPort, clashPort uint16) *config.C
 	cloned.Subscriptions = append([]string(nil), r.sharedCfg.Subscriptions...)
 	cloned.DisabledSubscriptions = append([]string(nil), r.sharedCfg.DisabledSubscriptions...)
 	cloned.Mode = "pool"
-	cloned.Listener.Address = "0.0.0.0"
-	cloned.Listener.Port = listenerPort
-	cloned.Listener.Username = ""
-	cloned.Listener.Password = ""
+	cloned.ProbeOnly = true
+	cloned.Listener = config.ListenerConfig{}
 	cloned.Sticky.Enabled = false
 	cloned.Sticky.FixedNode = ""
-	cloned.ClashAPIPort = clashPort
+	cloned.ClashAPIPort = 0
 	cloned.SubscriptionRefresh.Enabled = false
 	if cloned.SubscriptionRefresh.Interval <= 0 {
 		cloned.SubscriptionRefresh.Interval = time.Hour

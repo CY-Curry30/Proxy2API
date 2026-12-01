@@ -27,10 +27,11 @@ type coordinatedProbe struct {
 }
 
 type coordinatedProbeCall struct {
-	done   chan struct{}
-	result ProbeResult
-	err    error
-	owners map[string]struct{}
+	ownerCanceled bool
+	done          chan struct{}
+	result        ProbeResult
+	err           error
+	owners        map[string]struct{}
 }
 
 type probeSubscriber struct {
@@ -106,51 +107,74 @@ func (c *ProbeCoordinator) ExecuteOwned(
 		return ProbeResult{}, errors.New("未配置节点探测函数")
 	}
 
-	c.mu.Lock()
-	now := time.Now()
-	for cacheKey, cached := range c.entries {
-		if now.Sub(cached.at) > 24*time.Hour {
-			delete(c.entries, cacheKey)
+	var call *coordinatedProbeCall
+	for {
+		if err := ctx.Err(); err != nil {
+			return ProbeResult{}, err
 		}
-	}
-	if call, ok := c.inflight[key]; ok {
+		c.mu.Lock()
+		now := time.Now()
+		for cacheKey, cached := range c.entries {
+			if now.Sub(cached.at) > 24*time.Hour {
+				delete(c.entries, cacheKey)
+			}
+		}
+		if call, ok := c.inflight[key]; ok {
+			if owner != "" {
+				call.owners[owner] = struct{}{}
+			}
+			c.mu.Unlock()
+			select {
+			case <-call.done:
+				if err := ctx.Err(); err != nil {
+					return ProbeResult{}, err
+				}
+				if call.ownerCanceled {
+					continue
+				}
+				if onProgress != nil {
+					onProgress(call.result)
+				}
+				return call.result, call.err
+			case <-ctx.Done():
+				c.mu.Lock()
+				if c.inflight[key] == call {
+					delete(call.owners, owner)
+				}
+				c.mu.Unlock()
+				return ProbeResult{}, fmt.Errorf("等待共享探测结果已取消: %w", ctx.Err())
+			}
+		}
+		if !force && maxAge > 0 {
+			if cached, ok := c.entries[key]; ok && now.Sub(cached.at) < maxAge {
+				c.mu.Unlock()
+				if onProgress != nil {
+					onProgress(cached.result)
+				}
+				return cached.result, cached.err
+			}
+		}
+		call = &coordinatedProbeCall{done: make(chan struct{}), owners: make(map[string]struct{}, 1)}
 		if owner != "" {
 			call.owners[owner] = struct{}{}
 		}
+		c.inflight[key] = call
 		c.mu.Unlock()
-		select {
-		case <-call.done:
-			if onProgress != nil {
-				onProgress(call.result)
-			}
-			return call.result, call.err
-		case <-ctx.Done():
-			c.mu.Lock()
-			if c.inflight[key] == call {
-				delete(call.owners, owner)
-			}
-			c.mu.Unlock()
-			return ProbeResult{}, fmt.Errorf("等待共享探测结果已取消: %w", ctx.Err())
-		}
+		break
 	}
-	if !force && maxAge > 0 {
-		if cached, ok := c.entries[key]; ok && now.Sub(cached.at) < maxAge {
-			c.mu.Unlock()
-			if onProgress != nil {
-				onProgress(cached.result)
-			}
-			return cached.result, cached.err
-		}
-	}
-	call := &coordinatedProbeCall{done: make(chan struct{}), owners: make(map[string]struct{}, 1)}
-	if owner != "" {
-		call.owners[owner] = struct{}{}
-	}
-	c.inflight[key] = call
-	c.mu.Unlock()
 
 	result, err := executeProbe(ctx, probe, onProgress)
 	c.mu.Lock()
+	// A reload or canceled sweep stops its owner, not the shared endpoint.
+	// Other live callers can retry under their own context.
+	call.ownerCanceled = errors.Is(ctx.Err(), context.Canceled)
+	if call.ownerCanceled || errors.Is(err, context.Canceled) {
+		call.err = context.Canceled
+		delete(c.inflight, key)
+		close(call.done)
+		c.mu.Unlock()
+		return ProbeResult{}, context.Canceled
+	}
 	call.result = result
 	call.err = err
 	c.entries[key] = coordinatedProbe{at: time.Now(), result: result, err: err}

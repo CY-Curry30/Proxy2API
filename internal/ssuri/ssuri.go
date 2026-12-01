@@ -67,7 +67,7 @@ func parseSIP002(rest string, query url.Values, fragment string) (URI, error) {
 	}
 
 	userInfo := rest[:atIdx]
-	hostPort := rest[atIdx+1:]
+	hostPort := strings.TrimSuffix(rest[atIdx+1:], "/")
 	method, password, err := parseUserInfo(userInfo)
 	if err != nil {
 		return URI{}, err

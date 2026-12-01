@@ -68,11 +68,12 @@ func NewRegistry(parent context.Context, workspace *config.Workspace) (*Registry
 		ports:            NewPortRegistry(workspace.Management.Listen),
 		runtimes:         make(map[string]*Runtime, len(workspace.Projects)),
 	}
-	r.catalog = NewCatalogRuntime(parent, sharedCfg, r.sharedMu, r.ports, r.reloadSharedConfigFromDisk,
+	r.catalog = NewCatalogRuntime(parent, sharedCfg, r.sharedMu, r.reloadSharedConfigFromDisk,
 		WithCatalogProbeCoordinator(r.probeCoordinator),
 		WithCatalogSystemProxyURL(r.systemProxyURL),
 		WithCatalogGlobalProbeTarget(r.probeTargetOverride),
 	)
+	r.catalog.catalogProbes = r.catalogProbeResolver
 	catalogChanged := false
 	for _, id := range workspace.SortedProjectIDs() {
 		spec := workspace.Projects[id]
@@ -449,9 +450,8 @@ func (r *Registry) applySystemSettingsLocked(ctx context.Context, settings monit
 		return errors.New("日志输出必须是 stdout 或 file")
 	}
 	proxy := config.SystemProxyConfig{
-		Enabled:    settings.Proxy.Enabled,
-		URL:        strings.TrimSpace(settings.Proxy.URL),
-		TestTarget: strings.TrimSpace(settings.Proxy.TestTarget),
+		Enabled: settings.Proxy.Enabled,
+		URL:     strings.TrimSpace(settings.Proxy.URL),
 	}
 	if proxy.Enabled {
 		if err := config.ValidateProxyURL(proxy.URL); err != nil {
@@ -460,15 +460,10 @@ func (r *Registry) applySystemSettingsLocked(ctx context.Context, settings monit
 	}
 	latencyTest := config.LatencyTestConfig{
 		Enabled: settings.LatencyTest.Enabled,
-		Target:  strings.TrimSpace(settings.LatencyTest.Target),
+		Target:  config.ResolveTestTarget(settings.LatencyTest.Target, settings.Proxy.LegacyTestTarget),
 	}
-	if latencyTest.EnabledOrDefault() && latencyTest.Target == "" {
-		latencyTest.Target = config.DefaultProbeTarget
-	}
-	if target := latencyTest.EffectiveTarget(); target != "" {
-		if err := config.ValidateProbeTarget(target); err != nil {
-			return err
-		}
+	if err := config.ValidateProbeTarget(latencyTest.Target); err != nil {
+		return err
 	}
 	// The dashboard refresh period is a display preference. An omitted value
 	// keeps the stored setting; an out-of-range one is rejected instead of being
@@ -1062,7 +1057,7 @@ func (r *Registry) CreateProject(ctx context.Context, request monitor.ProjectCre
 			log.Printf("[项目:%s] 已创建但启动失败: %v", id, err)
 		}
 	}
-	return r.projectSummary(id, spec, runtime), nil
+	return r.projectSummary(id, spec, runtime), r.catalog.reloadProjectProbes()
 }
 
 func defaultProjectConfig(mode string, listenerPort, multiPortBase uint16) *config.Config {
@@ -1206,6 +1201,9 @@ func (r *Registry) UpdateProject(ctx context.Context, id string, request monitor
 				return r.projectSummary(id, spec, runtime), err
 			}
 		}
+	}
+	if request.Settings != nil {
+		return r.projectSummary(id, spec, runtime), r.catalog.reloadProjectProbes()
 	}
 	return r.projectSummary(id, spec, runtime), nil
 }
@@ -1395,6 +1393,9 @@ func (r *Registry) DeleteProjectWithData(ctx context.Context, id string, deleteD
 	}
 	r.mu.Unlock()
 	r.ports.Release(id)
+	if err := r.catalog.reloadProjectProbes(); err != nil {
+		result.Warning = fmt.Sprintf("更新全局探测链路失败: %v", err)
+	}
 	if deleteData {
 		if err := os.RemoveAll(dataDir); err != nil {
 			result.DataRetained = true
@@ -1570,7 +1571,10 @@ func (r *Registry) ReloadProjectSources(ctx context.Context, id string) error {
 		default:
 		}
 	}
-	return runtime.Restart()
+	if err := runtime.Restart(); err != nil {
+		return err
+	}
+	return r.catalog.reloadProjectProbes()
 }
 
 // ReloadSharedSources restarts every running project so it picks up the latest
@@ -1587,12 +1591,6 @@ func (r *Registry) ReloadSharedSources(ctx context.Context) error {
 		runtimes[id] = runtime
 	}
 	r.mu.RUnlock()
-	if catalog != nil {
-		if err := catalog.ReloadIfRunning(); err != nil {
-			return fmt.Errorf("重新加载共享目录失败: %w", err)
-		}
-	}
-
 	ids := make([]string, 0, len(runtimes))
 	for id := range runtimes {
 		ids = append(ids, id)
@@ -1613,6 +1611,11 @@ func (r *Registry) ReloadSharedSources(ctx context.Context) error {
 		}
 		if err := runtimes[id].Restart(); err != nil {
 			reloadErrors = append(reloadErrors, fmt.Errorf("重新加载项目 %q 的共享源失败: %w", id, err))
+		}
+	}
+	if catalog != nil {
+		if err := catalog.ReloadIfRunning(); err != nil {
+			reloadErrors = append(reloadErrors, fmt.Errorf("重新加载共享目录失败: %w", err))
 		}
 	}
 	return errors.Join(reloadErrors...)
@@ -1672,6 +1675,7 @@ func (r *Registry) ApplySharedSubscriptionMembership(rawURL string, include, exc
 			return fmt.Errorf("加载项目 %q 的订阅关联失败: %w", id, err)
 		}
 		before := *cfg
+		before.Upstreams = cfg.Upstreams.Clone()
 		before.SelectedSubscriptions = append([]string(nil), cfg.SelectedSubscriptions...)
 		before.ExcludedSubscriptions = append([]string(nil), cfg.ExcludedSubscriptions...)
 		selected := append([]string(nil), cfg.SelectedSubscriptions...)
@@ -1728,6 +1732,13 @@ func (r *Registry) ApplySharedNodeMembership(nodeID string, include, exclude []s
 // their current relationship. Writes are all-or-nothing: a failure rolls back
 // every project already saved in this call.
 func (r *Registry) ApplySharedNodeMembershipMany(nodeIDs []string, include, exclude []string) error {
+	r.catalogMu.Lock()
+	defer r.catalogMu.Unlock()
+	return r.applySharedNodeMembershipMany(nodeIDs, include, exclude)
+}
+
+// The caller holds catalogMu across membership and any staged upstream changes.
+func (r *Registry) applySharedNodeMembershipMany(nodeIDs []string, include, exclude []string) error {
 	nodeIDs = normalizeNodeIDs(nodeIDs)
 	if len(nodeIDs) == 0 || (len(include) == 0 && len(exclude) == 0) {
 		return nil
@@ -1772,6 +1783,8 @@ func (r *Registry) PruneSharedNodeMemberships(nodeIDs []string) error {
 	if len(nodeIDs) == 0 {
 		return nil
 	}
+	r.catalogMu.Lock()
+	defer r.catalogMu.Unlock()
 	r.mu.RLock()
 	ids := make([]string, 0, len(r.runtimes))
 	for id := range r.runtimes {
@@ -1828,9 +1841,6 @@ func (r *Registry) applySharedNodeExclusions(projectIDs []string, mutate func(pr
 	if len(projectIDs) == 0 {
 		return nil
 	}
-	r.catalogMu.Lock()
-	defer r.catalogMu.Unlock()
-
 	r.mu.RLock()
 	runtimes := make(map[string]*Runtime, len(projectIDs))
 	for _, id := range projectIDs {
@@ -1970,6 +1980,7 @@ func (r *Registry) RewriteSharedSubscriptionReferences(oldURL, newURL string) er
 			return fmt.Errorf("加载项目 %q 的订阅关联失败: %w", id, err)
 		}
 		before := *cfg
+		before.Upstreams = cfg.Upstreams.Clone()
 		before.SelectedSubscriptions = append([]string(nil), cfg.SelectedSubscriptions...)
 		before.ExcludedSubscriptions = append([]string(nil), cfg.ExcludedSubscriptions...)
 		selected, selectedChanged := rewriteSubscriptionReference(cfg.SelectedSubscriptions, oldURL, newURL)
@@ -1988,7 +1999,10 @@ func (r *Registry) RewriteSharedSubscriptionReferences(oldURL, newURL string) er
 				r.sharedMu.RUnlock()
 			}
 		}
-		if !selectedChanged && !excludedChanged {
+		_, upstreamChanged := cfg.Upstreams.Subscriptions[oldURL]
+		cfg.Upstreams = cfg.Upstreams.Clone()
+		rewriteUpstreamSubscription(&cfg.Upstreams, oldURL, newURL)
+		if !selectedChanged && !excludedChanged && !upstreamChanged {
 			continue
 		}
 		cfg.SelectedSubscriptions = selected
@@ -1998,10 +2012,10 @@ func (r *Registry) RewriteSharedSubscriptionReferences(oldURL, newURL string) er
 
 	saved := make([]subscriptionReferenceUpdate, 0, len(updates))
 	for _, update := range updates {
-		if err := update.after.SaveSettings(); err != nil {
+		if err := update.after.SaveSubscriptionRouting(); err != nil {
 			rollbackErrors := []error{fmt.Errorf("保存项目订阅关联失败: %w", err)}
 			for index := len(saved) - 1; index >= 0; index-- {
-				if rollbackErr := saved[index].before.SaveSettings(); rollbackErr != nil {
+				if rollbackErr := saved[index].before.SaveSubscriptionRouting(); rollbackErr != nil {
 					rollbackErrors = append(rollbackErrors, fmt.Errorf("回滚项目订阅关联失败: %w", rollbackErr))
 				}
 			}

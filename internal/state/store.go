@@ -43,6 +43,7 @@ type TimelineEvent struct {
 }
 
 type NodeRecord struct {
+	RouteFingerprint string          `json:"route_fingerprint,omitempty"`
 	ID               string          `json:"id"`
 	Name             string          `json:"name"`
 	URI              string          `json:"uri"`
@@ -441,6 +442,9 @@ func (s *Store) ReconcileActiveNodes(records []NodeRecord, subscriptionURLs []st
 }
 
 func mergeNodeRuntime(target *NodeRecord, existing NodeRecord) {
+	if target.RouteFingerprint != existing.RouteFingerprint {
+		return
+	}
 	target.IP = existing.IP
 	target.Region = existing.Region
 	target.Country = existing.Country

@@ -391,7 +391,11 @@ func (m *Manager) saveNodeCache(cache map[string][]config.NodeConfig) {
 	}
 }
 
-func subscriptionID(rawURL string) string {
+// ID identifies a subscription without exposing its URL.
+func ID(rawURL string) string {
+	if rawURL == "" {
+		return ""
+	}
 	sum := sha256.Sum256([]byte(rawURL))
 	return hex.EncodeToString(sum[:8])
 }
@@ -406,7 +410,7 @@ func subscriptionName(rawURL string) string {
 
 func newSubscriptionInfo(rawURL string) monitor.SubscriptionInfo {
 	return monitor.SubscriptionInfo{
-		ID:      subscriptionID(rawURL),
+		ID:      ID(rawURL),
 		URL:     rawURL,
 		Name:    subscriptionName(rawURL),
 		Status:  "pending",
@@ -542,7 +546,7 @@ func (m *Manager) updateConfig(urls []string, enabled bool, interval time.Durati
 		}
 		if info, ok := m.items[renamedFrom]; ok {
 			delete(m.items, renamedFrom)
-			info.ID = subscriptionID(renamedTo)
+			info.ID = ID(renamedTo)
 			info.URL = renamedTo
 			info.Name = subscriptionName(renamedTo)
 			info.Enabled = !renamedWasDisabled

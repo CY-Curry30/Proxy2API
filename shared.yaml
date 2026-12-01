@@ -1,3 +1,6 @@
 nodes_file: nodes.txt
 subscriptions:
     - https://234.qzz.io/fsllistyaml
+nodes:
+    - name: node-27
+      uri: http://exsecxqara:iormiiumiimoep@216.223.22.170:8022

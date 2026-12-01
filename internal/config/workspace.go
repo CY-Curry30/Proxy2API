@@ -28,12 +28,25 @@ type ControlManagementConfig struct {
 	Password string `yaml:"password,omitempty" json:"password,omitempty"`
 }
 
-// LatencyTestConfig is the workspace-wide latency / health-check destination.
-// While enabled it overrides every project's probe.target, so one place decides
-// what all projects dial; disabling it restores per-project control.
+// LatencyTestConfig stores the target shared by proxy connectivity checks and
+// workspace latency checks. Enabled controls the override of project probes.
 type LatencyTestConfig struct {
 	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	Target  string `yaml:"target,omitempty" json:"target"`
+}
+
+// ResolveTestTarget preserves a customized destination from older settings.
+// When both were customized, the workspace latency target takes precedence.
+func ResolveTestTarget(target string, legacyProxyTarget *string) string {
+	if target = strings.TrimSpace(target); target != "" && target != DefaultProbeTarget {
+		return target
+	}
+	if legacyProxyTarget != nil {
+		if legacy := strings.TrimSpace(*legacyProxyTarget); legacy != "" {
+			return legacy
+		}
+	}
+	return DefaultProbeTarget
 }
 
 // EnabledOrDefault reports whether the workspace target overrides projects.
@@ -256,14 +269,8 @@ func (w *Workspace) normalize() {
 	}
 	w.DefaultProject = strings.TrimSpace(w.DefaultProject)
 	w.Proxy.URL = strings.TrimSpace(w.Proxy.URL)
-	w.Proxy.TestTarget = strings.TrimSpace(w.Proxy.TestTarget)
-	w.LatencyTest.Target = strings.TrimSpace(w.LatencyTest.Target)
-	if w.LatencyTest.Target == "" {
-		// A fresh manifest enables the workspace-wide latency target by
-		// default; clearing the field in the panel keeps the value so the
-		// switch can be turned back on without retyping the address.
-		w.LatencyTest.Target = DefaultProbeTarget
-	}
+	w.LatencyTest.Target = ResolveTestTarget(w.LatencyTest.Target, w.Proxy.LegacyTestTarget)
+	w.Proxy.LegacyTestTarget = nil
 	if w.Management.Enabled == nil {
 		enabled := true
 		w.Management.Enabled = &enabled

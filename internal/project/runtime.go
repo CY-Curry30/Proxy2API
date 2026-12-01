@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"Proxy2API/internal/boxmgr"
+	"Proxy2API/internal/builder"
 	"Proxy2API/internal/config"
 	"Proxy2API/internal/monitor"
 	"Proxy2API/internal/state"
@@ -200,6 +201,29 @@ func (r *Runtime) Start() error {
 		monitorCfg,
 		boxmgr.WithLogger(r.logger),
 		boxmgr.WithConfigValidator(func(next *config.Config) error {
+			var reserved map[uint16]struct{}
+			checked := make(map[string]bool)
+			for _, list := range []map[string]config.UpstreamProxy{next.Upstreams.Nodes, next.Upstreams.Subscriptions} {
+				for _, upstream := range list {
+					if upstream.Disabled || checked[upstream.URI] {
+						continue
+					}
+					if reserved == nil {
+						reserved = r.ports.ReservedPorts("")
+						ports, err := declaredPorts(next)
+						if err != nil {
+							return err
+						}
+						for port := range ports {
+							reserved[port] = struct{}{}
+						}
+					}
+					if err := builder.RejectLocalProxyLoop(upstream, reserved); err != nil {
+						return err
+					}
+					checked[upstream.URI] = true
+				}
+			}
 			return r.ports.Reserve(r.id, next)
 		}),
 		boxmgr.WithReservedPorts(func() map[uint16]struct{} {

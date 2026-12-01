@@ -18,18 +18,29 @@ import (
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/transport/sip003"
 	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
 // Build converts high level config into sing-box Options tree.
 func Build(cfg *config.Config) (option.Options, error) {
+	if err := ValidateUpstreams(cfg); err != nil {
+		return option.Options{}, err
+	}
+	upstreams, err := buildUpstreamOutbounds(cfg)
+	if err != nil {
+		return option.Options{}, err
+	}
 	baseOutbounds := make([]option.Outbound, 0, len(cfg.Nodes))
 	memberTags := make([]string, 0, len(cfg.Nodes))
 	metadata := make(map[string]poolout.MemberMeta)
 	var failedNodes []string
 	usedTags := make(map[string]int) // Track tag usage for uniqueness
 	usedStateKeys := make(map[string]int)
+	for _, ob := range upstreams {
+		usedTags[ob.Tag] = 1
+	}
 
 	// Manual quarantine ("小黑屋") is a project-level, manual-only state kept in
 	// the project config. Resolving it here means every reload re-applies the
@@ -69,6 +80,13 @@ func Build(cfg *config.Config) (option.Options, error) {
 			failedNodes = append(failedNodes, node.Name)
 			continue
 		}
+		upstream, _ := cfg.EffectiveUpstream(node)
+		if upstream.Fingerprint() != "" {
+			wrapper := outbound.Options.(option.DialerOptionsWrapper)
+			dial := wrapper.TakeDialerOptions()
+			dial.Detour = upstreamTag(upstream)
+			wrapper.ReplaceDialerOptions(dial)
+		}
 		memberTags = append(memberTags, tag)
 		baseOutbounds = append(baseOutbounds, outbound)
 		meta := poolout.MemberMeta{
@@ -83,12 +101,25 @@ func Build(cfg *config.Config) (option.Options, error) {
 			SubscriptionURL: node.SubscriptionURL,
 			Suppressed:      node.Disabled,
 		}
+		meta.RouteFingerprint = upstream.Fingerprint()
+		if meta.RouteFingerprint != "" {
+			meta.UpstreamName = upstream.Name
+			if meta.UpstreamName == "" {
+				meta.UpstreamName = "前置代理"
+			}
+			// SOCKS and Shadowsocks use a separate datagram path for UDP.
+			// Stream-based exits such as VLESS can carry UDP inside the tunnel.
+			meta.TCPOnly = upstreamTCPOnly(upstream) && (outbound.Type == C.TypeSOCKS || outbound.Type == C.TypeShadowsocks)
+		}
 		meta.MaxConnections = cfg.Pool.MaxConnectionsPerNode
 		if capacity, ok := cfg.Pool.NodeCapacityOverrides[meta.ID]; ok {
 			meta.MaxConnections = capacity
 		}
 		// For multi-port and hybrid modes, use per-node port
-		if cfg.Mode == "multi-port" || cfg.Mode == "hybrid" {
+		if cfg.ProbeOnly {
+			// Catalog probes dial outbounds directly and expose no proxy endpoint.
+			meta.Username, meta.Password = "", ""
+		} else if cfg.Mode == "multi-port" || cfg.Mode == "hybrid" {
 			meta.ListenAddress = cfg.MultiPort.Address
 			meta.Port = node.Port
 		} else {
@@ -115,7 +146,9 @@ func Build(cfg *config.Config) (option.Options, error) {
 	log.Printf("✅ 已成功构建 %d/%d 个节点", len(baseOutbounds), len(cfg.Nodes))
 
 	// Print proxy links for each node
-	printProxyLinks(cfg, metadata)
+	if !cfg.ProbeOnly {
+		printProxyLinks(cfg, metadata)
+	}
 
 	var (
 		inbounds  []option.Inbound
@@ -123,22 +156,27 @@ func Build(cfg *config.Config) (option.Options, error) {
 		route     option.RouteOptions
 	)
 	copy(outbounds, baseOutbounds)
+	outbounds = append(outbounds, upstreams...)
 
 	// Determine which components to enable based on mode
-	enablePoolInbound := cfg.Mode == "pool" || cfg.Mode == "hybrid"
-	enableMultiPort := cfg.Mode == "multi-port" || cfg.Mode == "hybrid"
+	enablePool := cfg.ProbeOnly || cfg.Mode == "pool" || cfg.Mode == "hybrid"
+	enableMultiPort := !cfg.ProbeOnly && (cfg.Mode == "multi-port" || cfg.Mode == "hybrid")
 
-	if !enablePoolInbound && !enableMultiPort {
+	if !enablePool && !enableMultiPort {
 		return option.Options{}, fmt.Errorf("不支持的运行模式 %s", cfg.Mode)
 	}
 
-	// Build pool inbound (single entry point for all nodes)
-	if enablePoolInbound {
-		inbound, err := buildPoolInbound(cfg)
-		if err != nil {
-			return option.Options{}, err
+	// Probe-only catalogs still need the pool to register their monitor nodes.
+	if enablePool {
+		var entryPort uint16
+		if !cfg.ProbeOnly {
+			inbound, err := buildPoolInbound(cfg)
+			if err != nil {
+				return option.Options{}, err
+			}
+			inbounds = append(inbounds, inbound)
+			entryPort = cfg.Listener.Port
 		}
-		inbounds = append(inbounds, inbound)
 		poolOptions := poolout.Options{
 			Mode:                 cfg.Pool.Mode,
 			Members:              memberTags,
@@ -152,7 +190,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 			SuccessHotspotBand:   cfg.Pool.SuccessHotspotBand,
 			SuccessHalfLife:      cfg.Pool.SuccessHalfLife,
 			Metadata:             metadata,
-			EntryPort:            cfg.Listener.Port,
+			EntryPort:            entryPort,
 		}
 		outbounds = append(outbounds, option.Outbound{
 			Type:    poolout.Type,
@@ -163,7 +201,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 
 		// Build dedicated sticky entry: same node pool, but clients are pinned
 		// to a single node by source IP. Coexists with the non-sticky entry.
-		if cfg.Sticky.Enabled {
+		if cfg.Sticky.Enabled && !cfg.ProbeOnly {
 			const stickyInboundTag = "sticky-in"
 			stickyOutboundTag := poolout.Tag + "-sticky"
 			stickyInbound, err := buildStickyInbound(cfg)
@@ -280,11 +318,13 @@ func Build(cfg *config.Config) (option.Options, error) {
 		Inbounds:  inbounds,
 		Outbounds: outbounds,
 		Route:     &route,
-		Experimental: &option.ExperimentalOptions{
+	}
+	if !cfg.ProbeOnly {
+		opts.Experimental = &option.ExperimentalOptions{
 			ClashAPI: &option.ClashAPIOptions{
 				ExternalController: fmt.Sprintf("0.0.0.0:%d", clashAPIPort(cfg)),
 			},
-		},
+		}
 	}
 	return opts, nil
 }
@@ -681,11 +721,22 @@ func buildShadowsocksOptions(rawURI string) (option.ShadowsocksOutboundOptions, 
 		Password:      password,
 	}
 
-	query := parsed.Query
-	if plugin := query.Get("plugin"); plugin != "" {
-		// sing-box library mode doesn't support external plugins like v2ray-plugin
-		// These require the plugin binary to be installed separately
-		return option.ShadowsocksOutboundOptions{}, fmt.Errorf("不支持 Shadowsocks 插件 %s（需要外部程序）", plugin)
+	if plugin := parsed.Query.Get("plugin"); plugin != "" {
+		name, options, _ := strings.Cut(plugin, ";")
+		switch name {
+		case "obfs-local", "simple-obfs", "obfs":
+			opts.Plugin = "obfs-local"
+			args, err := sip003.ParsePluginOptions(options)
+			if err != nil {
+				return opts, errors.New("Shadowsocks obfs 参数格式无效")
+			}
+			if mode, ok := args.Get("obfs"); ok && mode != "tls" && mode != "http" {
+				return opts, fmt.Errorf("不支持 Shadowsocks obfs 模式 %q", mode)
+			}
+			opts.PluginOptions = options
+		default:
+			return opts, fmt.Errorf("不支持 Shadowsocks 插件 %q", name)
+		}
 	}
 
 	return opts, nil
@@ -1066,7 +1117,7 @@ func hostPort(u *url.URL, defaultPort int) (string, int, error) {
 		portStr = strconv.Itoa(defaultPort)
 	}
 	port, err := strconv.Atoi(portStr)
-	if err != nil {
+	if err != nil || port < 1 || port > 65535 {
 		return "", 0, fmt.Errorf("无效的端口 %q", portStr)
 	}
 	return host, port, nil

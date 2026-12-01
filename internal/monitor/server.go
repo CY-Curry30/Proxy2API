@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -41,6 +42,21 @@ var assetsFS = func() fs.FS {
 		panic("monitor: 无法打开内嵌资源目录: " + err.Error())
 	}
 	return sub
+}()
+
+// The HTML and its editor share a JavaScript API. A new editor must have a new
+// cache key even when the client's previous copy is still fresh.
+var indexHTML = func() []byte {
+	page, err := fs.ReadFile(assetsFS, "index.html")
+	if err != nil {
+		panic(err)
+	}
+	editor, err := fs.ReadFile(assetsFS, "upstream.js")
+	if err != nil {
+		panic(err)
+	}
+	digest := sha256.Sum256(editor)
+	return bytes.Replace(page, []byte("{{upstreamJSVersion}}"), []byte(hex.EncodeToString(digest[:])), 1)
 }()
 
 // serveEmbeddedAsset serves one file from assetsFS. The assets ship inside the
@@ -201,6 +217,7 @@ func SubscriptionInactiveReason(info SubscriptionInfo) string {
 
 // SubscriptionInfo describes the latest state reported by one subscription.
 type SubscriptionInfo struct {
+	UpstreamSummary string   `json:"upstream_summary,omitempty"`
 	ID              string   `json:"id"`
 	URL             string   `json:"url"`
 	Name            string   `json:"name"`
@@ -267,6 +284,7 @@ type Server struct {
 	projectProbeStop map[string]*probeCancelState
 	projectConfigMu  sync.Mutex
 	projectConfigMap map[string]*sync.RWMutex
+	routingMu        *sync.Mutex // shared by synchronous and queued routing edits across scopes
 
 	subRefresher   SubscriptionRefresher
 	nodeMgr        NodeManager
@@ -302,6 +320,7 @@ func NewServer(cfg Config, mgr *Manager, logger *log.Logger) *Server {
 		projectProbeGate: make(map[string]*atomic.Bool),
 		projectProbeStop: make(map[string]*probeCancelState),
 		projectConfigMap: make(map[string]*sync.RWMutex),
+		routingMu:        &sync.Mutex{},
 		systemUsage:      systemSampler,
 		tasks:            NewTaskManager(0),
 	}
@@ -331,6 +350,9 @@ func NewServer(cfg Config, mgr *Manager, logger *log.Logger) *Server {
 	mux.HandleFunc("/api/nodes", s.withAuth(s.withDefaultProject((*Server).handleNodes)))
 	mux.HandleFunc("/api/nodes/online", s.withAuth(s.withDefaultProject((*Server).handleOnlineNodes)))
 	mux.HandleFunc("/api/nodes/by-port", s.withAuth(s.withDefaultProject((*Server).handleNodeByPort)))
+	mux.HandleFunc("/api/upstreams", s.withAuth(s.withDefaultProject((*Server).handleUpstreams)))
+	mux.HandleFunc("/api/upstreams/candidates", s.withAuth(s.withDefaultProject((*Server).handleUpstreamCandidates)))
+	mux.HandleFunc("/api/upstreams/test", s.withAuth(s.withDefaultProject((*Server).handleUpstreamTest)))
 	mux.HandleFunc("/api/nodes/config", s.withAuth(s.withDefaultProject((*Server).handleConfigNodes)))
 	mux.HandleFunc("/api/nodes/config/", s.withAuth(s.withDefaultProject((*Server).handleConfigNodeItem)))
 	mux.HandleFunc("/api/nodes/import", s.withAuth(s.withDefaultProject((*Server).handleNodeImport)))
@@ -446,6 +468,7 @@ func (s *Server) scopedProject(binding ProjectBinding) *Server {
 		// this, re-scoping a view (or calling configLock/probeGate on it) panics
 		// with "assignment to entry in nil map".
 		projectConfigMap: s.projectConfigMap,
+		routingMu:        s.routingMu,
 		projectProbeGate: s.projectProbeGate,
 		projectProbeStop: s.projectProbeStop,
 		sessions:         s.sessions,
@@ -1056,7 +1079,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			"proxy": map[string]any{
 				"enabled":     settings.Proxy.Enabled,
 				"url":         settings.Proxy.URL,
-				"test_target": settings.Proxy.EffectiveTestTarget(),
+				"test_target": settings.LatencyTest.Target, // compatibility with earlier clients
 			},
 			"latency_test": map[string]any{
 				"enabled": settings.LatencyTest.EnabledOrDefault(),
@@ -1079,11 +1102,22 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		previous := s.projects.SystemSettings()
-		var settings SystemSettings
+		settings := SystemSettings{LatencyTest: config.LatencyTestConfig{Target: previous.LatencyTest.Target}}
 		if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(w, map[string]any{"error": "请求格式错误"})
 			return
+		}
+		if settings.LatencyTest.Enabled == nil {
+			settings.LatencyTest.Enabled = previous.LatencyTest.Enabled
+		}
+		// Older panels send both fields even when the user edited only one.
+		// Use the legacy edit when the canonical value is absent or unchanged.
+		if legacy := settings.Proxy.LegacyTestTarget; legacy != nil {
+			if strings.TrimSpace(settings.LatencyTest.Target) == previous.LatencyTest.Target {
+				settings.LatencyTest.Target = *legacy
+			}
+			settings.Proxy.LegacyTestTarget = nil
 		}
 		if err := s.projects.UpdateSystemSettings(r.Context(), settings); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -1164,7 +1198,7 @@ func (s *Server) handleSystemProxyTest(w http.ResponseWriter, r *http.Request) {
 			proxyURL = settings.Proxy.EffectiveURL()
 		}
 		if target == "" {
-			target = settings.Proxy.EffectiveTestTarget()
+			target = settings.LatencyTest.Target
 		}
 	}
 	if proxyURL == "" {
@@ -1346,6 +1380,9 @@ func runtimeProjectMux(s *Server) *http.ServeMux {
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/online", s.handleOnlineNodes)
 	mux.HandleFunc("/api/nodes/by-port", s.handleNodeByPort)
+	mux.HandleFunc("/api/upstreams", s.handleUpstreams)
+	mux.HandleFunc("/api/upstreams/candidates", s.handleUpstreamCandidates)
+	mux.HandleFunc("/api/upstreams/test", s.handleUpstreamTest)
 	mux.HandleFunc("/api/nodes/config", s.handleConfigNodes)
 	mux.HandleFunc("/api/nodes/config/", s.handleConfigNodeItem)
 	mux.HandleFunc("/api/nodes/import", s.handleNodeImport)
@@ -1549,13 +1586,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(assetsFS, "index.html")
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(data)
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(indexHTML)
 }
 
 // handleAsset serves a file from the embedded assets directory. Only plain file
@@ -3669,11 +3702,12 @@ func subscriptionListRemovesURLs(previous, current []string) bool {
 }
 
 type subscriptionMutationRequest struct {
-	URL          string `json:"url"`
-	OriginalURL  string `json:"original_url"`
-	Enabled      *bool  `json:"enabled,omitempty"`
-	DeleteGlobal *bool  `json:"delete_global,omitempty"`
-	Scope        string `json:"scope,omitempty"`
+	Upstream     *UpstreamMutation `json:"upstream,omitempty"`
+	URL          string            `json:"url"`
+	OriginalURL  string            `json:"original_url"`
+	Enabled      *bool             `json:"enabled,omitempty"`
+	DeleteGlobal *bool             `json:"delete_global,omitempty"`
+	Scope        string            `json:"scope,omitempty"`
 	// Projects optionally binds a newly added global subscription to a specific
 	// set of projects. A nil value leaves every project's membership untouched,
 	// while a non-nil value is authoritative: listed projects are attached and
@@ -3733,8 +3767,20 @@ type subscriptionMembership struct {
 	exclude []string
 }
 
-func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval time.Duration, globalScope bool, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, refreshURLs ...string) error {
+func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval time.Duration, globalScope bool, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, upstream *UpstreamMutation, refreshURLs ...string) (resultErr error) {
 	urls = append([]string(nil), urls...)
+	var restoreRouting func() error
+	if upstream != nil {
+		controller, err := s.upstreamController()
+		if err != nil {
+			return err
+		}
+		restoreRouting, err = controller.SnapshotSubscriptionRouting()
+		if err != nil {
+			return err
+		}
+	}
+	committed := false
 	sharedLock := s.sharedSourceLock()
 	sharedLock.Lock()
 	shared := s.sharedSourceConfig()
@@ -3744,6 +3790,17 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 	}
 	previousURLs := append([]string(nil), shared.Subscriptions...)
 	previousDisabled := append([]string(nil), shared.DisabledSubscriptions...)
+	defer func() {
+		if resultErr == nil || committed || restoreRouting == nil {
+			return
+		}
+		sharedLock.Lock()
+		shared.Subscriptions = previousURLs
+		shared.DisabledSubscriptions = previousDisabled
+		restoreSharedErr := shared.SaveSettings()
+		sharedLock.Unlock()
+		resultErr = errors.Join(resultErr, restoreSharedErr, restoreRouting(), s.projects.ReloadSharedSources(context.Background()))
+	}()
 	shared.Subscriptions = urls
 	if referenceOldURL != "" && referenceOldURL != referenceNewURL {
 		wasDisabled := false
@@ -3790,6 +3847,15 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 		}
 	}
 
+	if upstream != nil {
+		controller, err := s.upstreamController()
+		if err != nil {
+			return err
+		}
+		if err := controller.ApplyUpstreamMutation(context.Background(), *upstream); err != nil {
+			return fmt.Errorf("前置代理设置失败，已尝试回滚订阅和项目配置: %w", err)
+		}
+	}
 	// Global mutations update the independent catalog and project membership,
 	// but never fetch a subscription implicitly. Fetching stays a manual catalog
 	// action or follows each project's own schedule.
@@ -3844,8 +3910,15 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 			return errors.Join(refreshErr, reloadErr)
 		}
 	}
+	committed = true
+	if upstream != nil && refreshErr != nil {
+		return &subscriptionRefreshError{refreshErr}
+	}
 	return refreshErr
 }
+
+// The definition and route have committed, but the provider fetch failed.
+type subscriptionRefreshError struct{ error }
 
 func (s *Server) applySubscriptionSchedule(enabled bool, interval time.Duration) error {
 	urls, _, _ := s.subscriptionConfigSnapshot()
@@ -4104,8 +4177,10 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 	}
 	sharedLock.RUnlock()
 	traffic, trafficErr := s.trafficUsage()
+	upstreamSummary := s.upstreamSummaries()
 	for _, list := range [][]SubscriptionInfo{items, globalItems} {
 		for i := range list {
+			list[i].UpstreamSummary = upstreamSummary(config.NodeConfig{SubscriptionURL: list[i].URL}, true)
 			list[i].Usage = nil
 			if trafficErr == nil {
 				value := traffic.Subscriptions[strings.TrimSpace(list[i].URL)]
@@ -4139,7 +4214,6 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 // handleSubscriptions provides CRUD for individual URLs while preserving the
 // existing []string YAML representation.
 func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
-	urls, enabled, interval := s.subscriptionConfigSnapshot()
 	switch r.Method {
 	case http.MethodGet:
 		writeJSON(w, s.subscriptionManagementPayload())
@@ -4156,6 +4230,9 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}, (*Server).handleSubscriptions) {
 			return
 		}
+		s.routingMu.Lock()
+		defer s.routingMu.Unlock()
+		urls, enabled, interval := s.subscriptionConfigSnapshot()
 		var req subscriptionMutationRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -4165,6 +4242,33 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		req.URL = strings.TrimSpace(req.URL)
 		req.OriginalURL = strings.TrimSpace(req.OriginalURL)
 		globalScope := strings.EqualFold(strings.TrimSpace(req.Scope), "global") || !s.hasProjectScope()
+		if req.Upstream != nil {
+			if r.Method != http.MethodPost && r.Method != http.MethodPut {
+				w.WriteHeader(400)
+				writeJSON(w, map[string]any{"error": "此操作不支持同时修改前置代理"})
+				return
+			}
+			req.Upstream.Kind = "subscription"
+			req.Upstream.SubscriptionURL = req.URL
+			controller, err := s.upstreamController()
+			if err == nil {
+				err = s.prepareUpstreamMutation(req.Upstream)
+			}
+			if err == nil {
+				err = controller.ValidateUpstreamMutation(r.Context(), *req.Upstream)
+			}
+			if err != nil {
+				w.WriteHeader(400)
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+			// A newly added subscription must be available in all its upstream scopes.
+			if r.Method == http.MethodPost && req.Projects != nil {
+				selected := append([]string(nil), req.Upstream.ProjectIDs...)
+				selected = append(selected, (*req.Projects)...)
+				req.Projects = &selected
+			}
+		}
 		var refreshURLs []string
 		var referenceOldURL, referenceNewURL string
 		var membership *subscriptionMembership
@@ -4184,7 +4288,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			urls = append(urls, req.URL)
-			if globalScope {
+			if globalScope || req.Upstream != nil {
 				// A nil Projects field keeps the previous behaviour: the
 				// subscription only joins the catalog and projects that load
 				// every subscription pick it up on their own.
@@ -4196,6 +4300,8 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 					membership = &subscriptionMembership{url: req.URL, include: include, exclude: exclude}
+				} else if req.Upstream != nil {
+					membership = &subscriptionMembership{url: req.URL, include: req.Upstream.ProjectIDs}
 				}
 			} else if err := s.setCurrentProjectSubscriptionIncluded(req.URL, true, urls); err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -4373,7 +4479,13 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := s.applySubscriptionConfig(urls, enabled, interval, globalScope, referenceOldURL, referenceNewURL, membership, refreshURLs...); err != nil {
+		if err := s.applySubscriptionConfig(urls, enabled, interval, globalScope, referenceOldURL, referenceNewURL, membership, req.Upstream, refreshURLs...); err != nil {
+			var refreshOnly *subscriptionRefreshError
+			if req.Upstream != nil && !errors.As(err, &refreshOnly) {
+				w.WriteHeader(http.StatusInternalServerError)
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
 			writeJSON(w, map[string]any{"message": "订阅配置已保存，但刷新失败", "refresh_error": err.Error()})
 			return
 		}
@@ -4483,11 +4595,12 @@ func (s *Server) handleManagedSubscriptionRefresh(w http.ResponseWriter, r *http
 
 // nodePayload is the JSON request body for node CRUD operations.
 type nodePayload struct {
-	Name     string `json:"name"`
-	URI      string `json:"uri"`
-	Port     uint16 `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Upstream *UpstreamMutation `json:"upstream,omitempty"`
+	Name     string            `json:"name"`
+	URI      string            `json:"uri"`
+	Port     uint16            `json:"port"`
+	Username string            `json:"username"`
+	Password string            `json:"password"`
 	// ProjectIDs limits a newly created shared node to the selected projects.
 	// The WebUI always sends it when adding manually; omitted preserves the
 	// legacy behaviour (project scope joins the current project, global scope
@@ -4513,6 +4626,7 @@ func (p nodePayload) toConfig() config.NodeConfig {
 // configNodeView adds display-only ownership metadata without exposing the
 // subscription URL or persisting it with the node definition.
 type configNodeView struct {
+	UpstreamSummary string `json:"upstream_summary,omitempty"`
 	config.NodeConfig
 	// ID is the stable runtime identity used by project-level excluded_nodes.
 	// NodeConfig intentionally keeps StateKey internal, so expose this
@@ -4640,10 +4754,11 @@ func (s *Server) snapshotNodeViews(nodes []Snapshot) []snapshotNodeView {
 func (s *Server) configNodeViews(nodes []config.NodeConfig) []configNodeView {
 	subscriptionNames := s.subscriptionDisplayNames()
 	statusIndex := s.runtimeNodeStatusIndex()
+	upstreamSummary := s.upstreamSummaries()
 
 	views := make([]configNodeView, 0, len(nodes))
 	for _, node := range nodes {
-		view := configNodeView{NodeConfig: node, ID: node.StateID()}
+		view := configNodeView{NodeConfig: node, ID: node.StateID(), UpstreamSummary: upstreamSummary(node, false)}
 		if node.Source == config.NodeSourceSubscription {
 			view.SubscriptionName = subscriptionNames[strings.TrimSpace(node.SubscriptionURL)]
 			if view.SubscriptionName == "" {
@@ -4795,28 +4910,21 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		node, err := s.nodeMgr.CreateNode(r.Context(), payload.toConfig())
+		s.routingMu.Lock()
+		defer s.routingMu.Unlock()
+		draft := payload.toConfig()
+		if payload.Upstream != nil && s.isSharedConfigNode(draft) {
+			s.respondNodeError(w, fmt.Errorf("%w: 此节点地址已存在，请编辑已有节点的前置代理", ErrNodeConflict))
+			return
+		}
+		node, err := s.nodeMgr.CreateNode(r.Context(), draft)
 		if err != nil {
 			s.respondNodeError(w, err)
 			return
 		}
-		if len(payload.ProjectIDs) > 0 && s.projects != nil {
-			if err := s.projects.ApplySharedNodeMembership(node.StateID(), nodeInclude, nodeExclude); err != nil {
-				_, deleteErr := s.nodeMgr.DeleteNodes(r.Context(), []string{node.Name})
-				message := err.Error()
-				if deleteErr != nil {
-					message = fmt.Sprintf("%s（回滚新节点失败: %v）", message, deleteErr)
-				}
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": message})
-				return
-			}
-		} else if !globalScope {
-			if err := s.setCurrentProjectNodeIncluded(node, true); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": err.Error()})
-				return
-			}
+		if err := s.configureAddedNodes(r.Context(), []config.NodeConfig{node}, nodeInclude, nodeExclude, payload.Upstream); err != nil {
+			s.respondNodeError(w, err)
+			return
 		}
 		response := map[string]any{"node": node}
 		s.reloadAfterNodeChange(r.Context(), response, "节点已添加并重载生效")
@@ -4901,7 +5009,23 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		deleted, err := s.nodeMgr.DeleteNodes(r.Context(), names)
+		nodes, err := s.nodeMgr.ListConfigNodes(r.Context())
+		if err != nil {
+			s.respondNodeError(w, err)
+			return
+		}
+		var oldIDs []string
+		for _, node := range nodes {
+			if _, deleting := seen[node.Name]; deleting {
+				oldIDs = append(oldIDs, node.StateID())
+			}
+		}
+		var deleted int
+		err = s.changeNodeWithUpstreams(r.Context(), oldIDs, nil, nil, func() error {
+			var err error
+			deleted, err = s.nodeMgr.DeleteNodes(r.Context(), names)
+			return err
+		})
 		if err != nil {
 			s.respondNodeError(w, err)
 			return
@@ -4945,10 +5069,24 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		inherited := map[string]config.UpstreamProxy{}
+		if controller, ok := s.projects.(UpstreamController); ok && target.SubscriptionURL != "" {
+			policies, err := controller.UpstreamConfigurations()
+			if err != nil {
+				s.respondNodeError(w, err)
+				return
+			}
+			for id, policy := range policies {
+				if front, found := policy.Subscriptions[target.SubscriptionURL]; found {
+					inherited[id] = front
+				}
+			}
+		}
 		writeJSON(w, map[string]any{
-			"node":        target,
-			"project_ids": projectIDs,
-			"shared":      shared,
+			"subscription_upstreams": inherited,
+			"node":                   target,
+			"project_ids":            projectIDs,
+			"shared":                 shared,
 		})
 	case http.MethodPut:
 		if !s.ensureSharedSourceOwner(w) {
@@ -4986,7 +5124,35 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 		// Membership has to be decided before the update: a URI change replaces
 		// the node's stable identity in the shared catalog.
 		previousShared := previous != nil && s.isSharedConfigNode(*previous)
-		node, err := s.nodeMgr.UpdateNode(r.Context(), nodeName, payload.toConfig())
+		draft := payload.toConfig()
+		var oldIDs []string
+		if previous != nil {
+			draft.Source, draft.SubscriptionURL = previous.Source, previous.SubscriptionURL
+			if previous.NodeKey() == draft.NodeKey() {
+				draft.StateKey = previous.StateKey
+			}
+		}
+		if previous != nil && (previous.StateID() != draft.StateID() || payload.Upstream != nil) {
+			oldIDs = []string{previous.StateID()}
+		}
+		var node config.NodeConfig
+		if payload.Upstream != nil {
+			if previous == nil {
+				s.respondNodeError(w, ErrNodeNotFound)
+				return
+			}
+			payload.Upstream.Kind = "node"
+			payload.Upstream.NodeIDs = oldIDs
+		}
+		err = s.changeNodeWithUpstreams(r.Context(), oldIDs, &draft, payload.Upstream, func() error {
+			if previous != nil && previous.Name == draft.Name && previous.URI == draft.URI && payload.Upstream != nil && !previousShared {
+				node = *previous
+				return nil
+			}
+			var err error
+			node, err = s.nodeMgr.UpdateNode(r.Context(), nodeName, draft)
+			return err
+		})
 		if err != nil {
 			s.respondNodeError(w, err)
 			return
@@ -5074,7 +5240,11 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, response)
 			return
 		}
-		if err := s.nodeMgr.DeleteNode(r.Context(), nodeName); err != nil {
+		var oldIDs []string
+		if previous, _ := s.findConfigNodeByName(r.Context(), nodeName); previous != nil {
+			oldIDs = []string{previous.StateID()}
+		}
+		if err := s.changeNodeWithUpstreams(r.Context(), oldIDs, nil, nil, func() error { return s.nodeMgr.DeleteNode(r.Context(), nodeName) }); err != nil {
 			s.respondNodeError(w, err)
 			return
 		}
@@ -5115,9 +5285,10 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 	)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBodySize)
 	var req struct {
-		Content    string   `json:"content"`
-		Filename   string   `json:"filename,omitempty"`
-		ProjectIDs []string `json:"project_ids,omitempty"`
+		Content    string            `json:"content"`
+		Filename   string            `json:"filename,omitempty"`
+		ProjectIDs []string          `json:"project_ids,omitempty"`
+		Upstream   *UpstreamMutation `json:"upstream,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -5132,7 +5303,6 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 
 	// The WebUI always sends project_ids when projects exist; global scope keeps
 	// the hard requirement of at least one project.
-	applyMembership := len(req.ProjectIDs) > 0 && s.projects != nil
 	var nodeInclude, nodeExclude []string
 	if len(req.ProjectIDs) > 0 || globalScope {
 		var membershipErr error
@@ -5150,38 +5320,16 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"error": err.Error()})
 		return
 	}
+	s.routingMu.Lock()
+	defer s.routingMu.Unlock()
 	added, skipped, err := s.nodeMgr.ImportConfigNodes(r.Context(), nodes)
 	if err != nil {
 		s.respondNodeError(w, err)
 		return
 	}
-	if len(added) > 0 && applyMembership {
-		nodeIDs := make([]string, 0, len(added))
-		for _, node := range added {
-			nodeIDs = append(nodeIDs, node.StateID())
-		}
-		if err := s.projects.ApplySharedNodeMembershipMany(nodeIDs, nodeInclude, nodeExclude); err != nil {
-			names := make([]string, 0, len(added))
-			for _, node := range added {
-				names = append(names, node.Name)
-			}
-			_, deleteErr := s.nodeMgr.DeleteNodes(r.Context(), names)
-			message := "导入的节点已回滚，项目可用范围保存失败: " + err.Error()
-			if deleteErr != nil {
-				message = fmt.Sprintf("%s（回滚 %d 个新节点失败: %v）", message, len(names), deleteErr)
-			}
-			w.WriteHeader(http.StatusInternalServerError)
-			writeJSON(w, map[string]any{"error": message})
-			return
-		}
-	} else if !globalScope {
-		for _, node := range added {
-			if err := s.setCurrentProjectNodeIncluded(node, true); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": err.Error()})
-				return
-			}
-		}
+	if err := s.configureAddedNodes(r.Context(), added, nodeInclude, nodeExclude, req.Upstream); err != nil {
+		s.respondNodeError(w, err)
+		return
 	}
 
 	response := map[string]any{
@@ -5257,7 +5405,7 @@ func (s *Server) respondNodeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNodeNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, ErrNodeConflict), errors.Is(err, ErrInvalidNode):
+	case errors.Is(err, ErrNodeConflict), errors.Is(err, ErrInvalidNode), errors.Is(err, ErrInvalidUpstream):
 		status = http.StatusBadRequest
 	}
 	w.WriteHeader(status)

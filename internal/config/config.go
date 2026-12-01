@@ -44,6 +44,7 @@ type Config struct {
 	Listener              ListenerConfig            `yaml:"listener"`
 	MultiPort             MultiPortConfig           `yaml:"multi_port"`
 	Pool                  PoolConfig                `yaml:"pool"`
+	Upstreams             UpstreamSettings          `yaml:"upstreams,omitempty"`
 	Sticky                StickyConfig              `yaml:"sticky"`
 	Management            ManagementConfig          `yaml:"management"`
 	Probe                 ProbeConfig               `yaml:"probe,omitempty"`
@@ -66,6 +67,7 @@ type Config struct {
 	LogLevel                  string   `yaml:"log_level"`
 	SkipCertVerify            bool     `yaml:"skip_cert_verify"` // 全局跳过 SSL 证书验证
 	ClashAPIPort              uint16   `yaml:"-" json:"-"`       // Runtime-only, assigned by the project registry.
+	ProbeOnly                 bool     `yaml:"-" json:"-"`       // Internal catalog: outbounds only, with no proxy or traffic API listeners.
 
 	filePath              string `yaml:"-"` // 配置文件路径，用于保存
 	recoveredStateCatalog bool   `yaml:"-"`
@@ -791,7 +793,9 @@ func loadWithOptions(path string, restorePersistedPorts, recoverRuntimeState boo
 }
 
 func decodeConfig(path string) (*Config, error) {
+	settingsWriteMu.RLock()
 	data, err := os.ReadFile(path)
+	settingsWriteMu.RUnlock()
 	if err != nil {
 		return nil, fmt.Errorf("读取配置失败: %w", err)
 	}
@@ -1133,6 +1137,9 @@ func (c *Config) normalize() error {
 			allSubscriptionsPaused := len(c.ActiveSubscriptions()) == 0
 			for idx := range subNodes {
 				subNodes[idx].Disabled = allSubscriptionsPaused
+				if len(c.Subscriptions) == 1 {
+					subNodes[idx].SubscriptionURL = c.Subscriptions[0]
+				}
 			}
 			log.Printf("✅ 已从本地汇总缓存恢复 %d 个订阅节点", len(subNodes))
 		} else {
@@ -2883,9 +2890,23 @@ func buildAnyTLSURI(p clashProxy) string {
 }
 
 func buildShadowsocksURI(p clashProxy) string {
-	// Encode method:password in base64
 	userInfo := base64.StdEncoding.EncodeToString([]byte(p.Cipher + ":" + p.Password))
-	return fmt.Sprintf("ss://%s@%s:%d#%s", userInfo, p.Server, int(p.Port), url.QueryEscape(p.Name))
+	endpoint := net.JoinHostPort(strings.Trim(p.Server, "[]"), strconv.Itoa(int(p.Port)))
+	query := ""
+	if p.Plugin != "" {
+		plugin := p.Plugin
+		if plugin == "obfs" || plugin == "obfs-local" {
+			plugin = "obfs-local"
+			escape := strings.NewReplacer("\\", "\\\\", ";", "\\;", "=", "\\=")
+			for _, field := range []struct{ clash, sip003 string }{{"mode", "obfs"}, {"host", "obfs-host"}} {
+				if v, ok := p.PluginOpts[field.clash].(string); ok && v != "" {
+					plugin += ";" + field.sip003 + "=" + escape.Replace(v)
+				}
+			}
+		}
+		query = "?plugin=" + url.QueryEscape(plugin)
+	}
+	return fmt.Sprintf("ss://%s@%s%s#%s", userInfo, endpoint, query, url.QueryEscape(p.Name))
 }
 
 func buildHysteria2URI(p clashProxy) string {
@@ -3133,6 +3154,8 @@ func writeNodesToFile(path string, nodes []NodeConfig) error {
 // - inline nodes → config.yaml nodes array
 // Config.yaml structure (subscriptions, nodes_file) is preserved.
 func (c *Config) SaveNodes() error {
+	settingsWriteMu.Lock()
+	defer settingsWriteMu.Unlock()
 	if c == nil {
 		return errors.New("配置不能为空")
 	}
@@ -3227,6 +3250,8 @@ func (c *Config) Save() error {
 
 // SaveSettings persists runtime settings without touching nodes.txt.
 func (c *Config) SaveSettings() error {
+	settingsWriteMu.Lock()
+	defer settingsWriteMu.Unlock()
 	if c == nil {
 		return errors.New("配置不能为空")
 	}
@@ -3270,6 +3295,7 @@ func (c *Config) SaveSettings() error {
 	saveCfg.MultiPort = c.MultiPort
 	saveCfg.Pool = c.Pool
 	saveCfg.Sticky = c.Sticky
+	// Upstreams are updated separately; stale subscription snapshots must preserve them.
 	saveCfg.Management = c.Management
 	// Deprecated probe fields are accepted on load but new saves use the
 	// project-level probe section exclusively.
