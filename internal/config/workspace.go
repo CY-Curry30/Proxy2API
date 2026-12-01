@@ -165,13 +165,12 @@ func ValidateProjectID(id string) error {
 	return nil
 }
 
-// LoadWorkspace loads projects.yaml next to the legacy config. When it does
-// not exist, a compatible in-memory catalog containing only "default" is
-// returned and the current config file is left untouched.
+// LoadWorkspace loads projects.yaml next to configPath before consulting the
+// legacy config. Migrated workspaces are independent of the legacy file.
+// Before migration, legacy supplies defaults; when nil it is loaded on demand.
+// Without a manifest, the legacy config becomes the initial "default" project.
+// When both files are absent, an empty workspace is initialized for WebUI setup.
 func LoadWorkspace(configPath string, legacy *Config) (*Workspace, error) {
-	if legacy == nil {
-		return nil, errors.New("工作区缺少共享源配置")
-	}
 	absConfig, err := filepath.Abs(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("解析共享配置路径失败: %w", err)
@@ -180,22 +179,7 @@ func LoadWorkspace(configPath string, legacy *Config) (*Workspace, error) {
 	manifestPath := filepath.Join(rootDir, WorkspaceFileName)
 
 	w := &Workspace{
-		Management: ControlManagementConfig{
-			Enabled:  cloneBoolPointer(legacy.Management.Enabled),
-			Listen:   legacy.Management.Listen,
-			Password: legacy.Management.Password,
-		},
-		Log:            legacy.Log,
-		ProjectsDir:    "projects",
-		DefaultProject: "default",
-		Projects: map[string]ProjectSpec{
-			"default": {
-				Name:      "Default",
-				Enabled:   true,
-				Autostart: true,
-				Config:    relativeOrAbsolute(rootDir, absConfig),
-			},
-		},
+		ProjectsDir:      "projects",
 		filePath:         manifestPath,
 		rootDir:          rootDir,
 		legacyConfigPath: absConfig,
@@ -203,35 +187,54 @@ func LoadWorkspace(configPath string, legacy *Config) (*Workspace, error) {
 	}
 
 	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			w.normalize()
-			return w, nil
-		}
+	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("读取工作区配置失败: %w", err)
 	}
-	loaded := &Workspace{
-		Management: ControlManagementConfig{
-			Enabled:  cloneBoolPointer(legacy.Management.Enabled),
-			Listen:   legacy.Management.Listen,
-			Password: legacy.Management.Password,
-		},
-		Log:         legacy.Log,
-		ProjectsDir: "projects",
+	if err == nil {
+		if err := yaml.Unmarshal(data, w); err != nil {
+			return nil, fmt.Errorf("解析工作区配置失败: %w", err)
+		}
+		w.persisted = true
 	}
-	if err := yaml.Unmarshal(data, loaded); err != nil {
-		return nil, fmt.Errorf("解析工作区配置失败: %w", err)
+	if !w.persisted && legacy == nil {
+		// Inspect the bootstrap file itself: a missing nodes_file referenced
+		// by an existing config is a load error, not a fresh installation.
+		if _, err := os.Stat(absConfig); os.IsNotExist(err) {
+			return w.initialize()
+		} else if err != nil {
+			return nil, fmt.Errorf("检查旧版配置失败: %w", err)
+		}
 	}
-	loaded.filePath = manifestPath
-	loaded.rootDir = rootDir
-	loaded.legacyConfigPath = absConfig
-	loaded.sharedConfigPath = filepath.Join(rootDir, SharedConfigFileName)
-	loaded.persisted = true
+	if !w.SharedSourcesMigrated {
+		if legacy == nil {
+			legacy, err = LoadSettingsReadOnly(absConfig)
+			// A workspace with an explicit catalog can migrate its project
+			// configs without the original bootstrap file. Other read/parse
+			// errors must still be reported while migration is pending.
+			if err != nil && (!errors.Is(err, os.ErrNotExist) || !w.persisted || w.Projects == nil) {
+				return nil, fmt.Errorf("加载旧版配置失败: %w", err)
+			}
+		}
+		if legacy != nil {
+			w.Management = ControlManagementConfig{
+				Enabled:  cloneBoolPointer(legacy.Management.Enabled),
+				Listen:   legacy.Management.Listen,
+				Password: legacy.Management.Password,
+			}
+			w.Log = legacy.Log
+			// Apply explicit manifest values again so false/empty settings
+			// override legacy defaults just as they did before migration.
+			if err := yaml.Unmarshal(data, w); err != nil {
+				return nil, fmt.Errorf("解析工作区配置失败: %w", err)
+			}
+		}
+	}
 	// A manifest without a projects field predates the project catalog. An
-	// explicit empty map, however, represents the supported no-project state.
-	if loaded.Projects == nil {
-		loaded.DefaultProject = "default"
-		loaded.Projects = map[string]ProjectSpec{
+	// explicit empty map or a migrated manifest must not resurrect the legacy
+	// project, even if the old config file still exists.
+	if w.Projects == nil && !w.SharedSourcesMigrated {
+		w.DefaultProject = "default"
+		w.Projects = map[string]ProjectSpec{
 			"default": {
 				Name:      "Default",
 				Enabled:   true,
@@ -240,11 +243,40 @@ func LoadWorkspace(configPath string, legacy *Config) (*Workspace, error) {
 			},
 		}
 	}
-	loaded.normalize()
-	if err := loaded.Validate(); err != nil {
+	w.normalize()
+	if err := w.Validate(); err != nil {
 		return nil, err
 	}
-	return loaded, nil
+	return w, nil
+}
+
+// initialize creates the minimum workspace for adding sources and projects
+// through the WebUI. Write shared sources first so an interrupted first boot
+// can retry without leaving a migrated manifest that points at a missing file.
+func (w *Workspace) initialize() (*Workspace, error) {
+	w.Management.Listen = "127.0.0.1:9091"
+	w.SharedSourcesMigrated = true
+	w.Projects = make(map[string]ProjectSpec)
+	w.normalize()
+	if err := w.Validate(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(w.rootDir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建工作区目录失败: %w", err)
+	}
+	if _, err := os.Stat(w.sharedConfigPath); os.IsNotExist(err) {
+		if err := WriteSharedConfig(w.sharedConfigPath, nil); err != nil {
+			return nil, fmt.Errorf("初始化共享源配置失败: %w", err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("检查共享源配置失败: %w", err)
+	} else if _, err := LoadShared(w.sharedConfigPath); err != nil {
+		return nil, fmt.Errorf("加载已有共享源配置失败: %w", err)
+	}
+	if err := w.Save(); err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
 func cloneBoolPointer(value *bool) *bool {
@@ -316,16 +348,6 @@ func (w *Workspace) normalize() {
 				w.DefaultProject = id
 				return
 			}
-		}
-		if w.legacyConfigPath != "" {
-			w.DefaultProject = "default"
-			w.Projects[w.DefaultProject] = ProjectSpec{
-				Name:      "Default",
-				Enabled:   true,
-				Autostart: true,
-				Config:    relativeOrAbsolute(w.rootDir, w.legacyConfigPath),
-			}
-			return
 		}
 		w.DefaultProject = ids[0]
 	}

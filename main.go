@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"Proxy2API/internal/app"
 	"Proxy2API/internal/config"
@@ -18,20 +20,41 @@ import (
 
 func main() {
 	var configPath string
-	flag.StringVar(&configPath, "config", "config.yaml", "path to config file")
+	var port int
+	flag.StringVar(&configPath, "config", "config.yaml", "legacy config/workspace path; initializes an empty workspace when no config exists")
+	flag.IntVar(&port, "port", 9091, "management panel port (1-65535); overrides the configured port")
 	flag.Parse()
-
-	cfg, err := config.Load(configPath)
-	if err != nil {
-		log.Fatalf("加载配置失败: %v", err)
+	if port < 1 || port > 65535 {
+		log.Fatalf("管理面板端口无效: %d（有效范围：1-65535）", port)
 	}
-	workspace, err := config.LoadWorkspace(configPath, cfg)
+
+	explicitConfig := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			explicitConfig = true
+		}
+	})
+	if !explicitConfig {
+		var err error
+		configPath, err = defaultConfigPath()
+		if err != nil {
+			log.Fatalf("定位工作区失败: %v", err)
+		}
+	}
+
+	workspace, err := config.LoadWorkspace(configPath, nil)
 	if err != nil {
 		log.Fatalf("加载项目工作区失败: %v", err)
 	}
+	host, _, err := net.SplitHostPort(workspace.Management.Listen)
+	if err != nil {
+		log.Fatalf("管理面板监听地址无效 %q: %v", workspace.Management.Listen, err)
+	}
+	workspace.Management.Listen = net.JoinHostPort(host, strconv.Itoa(port))
 
 	// Setup logging based on config
 	setupLogging(workspace.Log)
+	log.Printf("工作区目录: %s", workspace.RootDir())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -40,6 +63,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "代理池异常退出: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// Keep existing working-directory deployments compatible. A standalone binary
+// launched from an unrelated directory stores its new workspace beside itself.
+func defaultConfigPath() (string, error) {
+	for _, name := range []string{config.WorkspaceFileName, "config.yaml", config.SharedConfigFileName} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			return "config.yaml", nil
+		}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(executable), "config.yaml"), nil
 }
 
 func setupLogging(logCfg config.LogConfig) {

@@ -146,6 +146,9 @@ func migrateSharedSources(workspace *config.Workspace) error {
 			return fmt.Errorf("加载共享源配置失败: %w", err)
 		}
 	} else {
+		if workspace.SharedSourcesMigrated {
+			return fmt.Errorf("读取共享源配置失败: %w", sharedErr)
+		}
 		legacy, err := config.Load(legacyPath)
 		if err != nil {
 			return fmt.Errorf("加载旧版源配置失败: %w", err)

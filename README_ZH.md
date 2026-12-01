@@ -34,7 +34,7 @@ Proxy2API 是一个基于 sing-box 的代理池管理工具。
 首次升级时无需手工迁移：程序会从 `-config` 指定的现有配置提取共享源，并把原运行设置迁移为 `default` 项目：
 
 ```text
-config.yaml                         # 启动入口及旧配置迁移源（兼容现有部署）
+config.yaml                         # 可选的旧配置迁移源，迁移完成后可删除
 shared.yaml                         # 独立的共享节点和订阅定义
 projects.yaml                       # 全局管理配置和项目清单
 projects/<project-id>/project.yaml  # 项目运行配置
@@ -44,6 +44,8 @@ projects/<project-id>/node_ports.json
 projects/<project-id>/.subscription-cache.json
 projects/<project-id>/.proxy2api-state.db
 ```
+
+启动时优先加载 `-config` 所在目录的 `projects.yaml`。当 `shared_sources_migrated: true` 时，全局设置以 `projects.yaml` 为准，共享源读取 `shared.yaml`，项目设置读取各自的 `project.yaml`，不再读取或校验旧 `config.yaml`。迁移完成后可以删除旧文件，原有启动命令仍然有效；`-config` 的路径仍用于定位工作区目录。没有工作区和旧配置时会自动初始化空工作区；存在旧配置时仍兼容迁移。已迁移工作区缺少 `shared.yaml` 会报错，不会用旧配置重新生成共享源。
 
 全局配置包括管理面板的 `enabled`、`listen`、`password`、日志输出和轮转策略，以及项目名称、启用状态和自动启动策略。共享源配置包括 `nodes` / `nodes_file`、`subscriptions` 和**全局**订阅关闭状态。代理模式、入口端口和认证、节点池、粘性入口、`probe`、订阅刷新周期、外部 IP 与证书策略，以及项目自己的订阅关闭状态，均跟随项目。
 
@@ -61,16 +63,25 @@ projects/<project-id>/.proxy2api-state.db
 
 ## 快速开始
 
-### 1）准备配置
+### 1）单文件启动
 
-```bash
-cp config.example.yaml config.yaml
-cp nodes.example nodes.txt
+将 `Proxy2API.exe` 放到可写目录中，双击或执行：
+
+```powershell
+.\Proxy2API.exe
 ```
 
-编辑 `config.yaml`，并配置节点来源（`nodes.txt` / `subscriptions` / `nodes`）。
+使用 `-port` 指定管理面板端口，例如：
 
-> 为什么要 `touch nodes.txt`？如果你用文件级挂载（如 `-v ./data/nodes.txt:/etc/Proxy2API/nodes.txt`）而宿主机上该文件不存在，Docker 会在宿主机上创建一个名为 `nodes.txt` 的**目录**并挂载进去，容器内就出现"本应是文件却是目录"的坑。预先创建文件（或直接挂载**目录** `./data:/etc/Proxy2API`，首启动会自动生成文件）可避免。若已踩坑：`rm -rf ./data/nodes.txt && touch ./data/nodes.txt` 后重启。
+```powershell
+.\Proxy2API.exe -port 8080
+```
+
+未指定 `-port` 时始终使用 `9091`；指定时覆盖配置文件中的管理端口，保留原监听 IP。端口范围为 `1-65535`。此参数可与 `-config` 同时使用。
+
+首次运行自动创建 `projects.yaml` 和 `shared.yaml`，无需预先准备 `config.yaml`、节点文件或项目目录。浏览器打开 `http://127.0.0.1:9091`，在管理面板添加节点或订阅，再创建项目。新工作区默认仅监听本机、无管理密码；可在系统设置中调整监听地址和密码。没有配置节点时管理面板仍可正常使用。
+
+未传 `-config` 时，优先使用当前工作目录中已有的 `projects.yaml`、`config.yaml` 或 `shared.yaml`；没有这些文件时，工作区保存在 EXE 所在目录。显式传入 `-config 路径/config.yaml` 可指定工作区目录，该目录不存在时会自动创建。后续启动会继续使用已保存的设置。若要导入旧部署，将原有 `config.yaml` 及其引用的节点文件一起放入工作区即可。
 
 ### 2）启动
 
@@ -83,7 +94,7 @@ docker compose up -d
 本地运行：
 
 ```bash
-go run ./cmd/Proxy2API -config config.yaml
+go run -tags "with_utls,with_quic,with_clash_api" . -config config.yaml
 ```
 
 ## 最小配置示例（Hybrid）
@@ -268,7 +279,7 @@ session.delete(f"{base}/api/sticky/fixed-node").raise_for_status()
 ```bash
 # 检查 data 目录结构和权限
 ls -la data/
-[ -f data/config.yaml ]  || echo "缺少 data/config.yaml"
+[ -f data/projects.yaml ] || [ -f data/config.yaml ] || echo "尚未初始化工作区，首次启动会自动创建"
 [ -d data/config.yaml ]   && echo "异常：data/config.yaml 是目录（见快速开始说明）"
 [ -d data/nodes.txt ]    && echo "异常：data/nodes.txt 是目录（见快速开始说明）"
 ```
@@ -280,7 +291,7 @@ ls -la data/
    # 修复权限
    chown -R $(id -u):$(id -g) data
    chmod 755 data
-   chmod 644 data/config.yaml data/nodes.txt
+   chmod 644 data/*.yaml
    ```
 
 2. **卷映射错误**：
@@ -296,7 +307,7 @@ ls -la data/
 **验证配置是否保存**：
 ```bash
 # 查看文件修改时间
-ls -lh data/config.yaml data/nodes.txt
+ls -lh data/*.yaml
 
 # 查看容器日志，确认保存成功
 docker-compose logs -f | grep "Saved"
@@ -318,12 +329,12 @@ docker-compose logs -f | grep "Saved"
    sudo chown -R $(id -u):$(id -g) data logs
    docker compose up -d
    ```
-   直接挂载整个 `./data` 目录，首启动会自动生成 `config.yaml` 和 `nodes.txt` 文件。
+   直接挂载整个 `./data` 目录，并通过 `-config /etc/Proxy2API/config.yaml` 指定工作区；首启动会自动生成 `projects.yaml` 和 `shared.yaml`。容器部署需在 `projects.yaml` 中按需设置管理面板监听地址。
 
-2. **预先创建配置文件**（备选，适用于文件级挂载）：
+2. **导入旧配置**（备选）：
    ```bash
    mkdir -p data
-   cp config.example.yaml data/config.yaml
+   cp /path/to/old/config.yaml data/config.yaml
    touch data/nodes.txt
    chown -R $(id -u):$(id -g) data
    docker compose up -d
@@ -342,13 +353,13 @@ docker run --user $(id -u):$(id -g) \
 
 ### 其他常见问题
 
-- **"配置文件未找到"**：确保挂载目录中存在 `config.yaml` 文件
+- **"配置文件未找到"**：全新目录会自动初始化；已有工作区仍需要 `shared.yaml` 及清单引用的项目配置文件，旧配置引用的节点文件也必须存在
 - **"无法绑定端口"**：检查端口是否被其他服务占用
 - **"所有节点健康检查失败"**：验证代理 URI 格式正确，且上游服务器可达
 - **"代理之前正常使用，突然失效"**：检查节点是否被加入黑名单（连续失败 3 次后触发，默认持续 30 分钟）
   - **解决方案 1**：通过 WebUI 释放 - 点击节点旁边的"释放"按钮
   - **解决方案 2**：通过 API 释放 - `POST http://localhost:9091/api/nodes/{tag}/release`
-  - **解决方案 3**：在 `config.yaml` 中降低黑名单持续时间：
+  - **解决方案 3**：在对应的 `projects/<project-id>/project.yaml` 中调整黑名单持续时间：
     ```yaml
     pool:
       blacklist_duration: 1h  # 从默认的 30m 改为 1h
@@ -369,7 +380,7 @@ go test -tags "with_utls,with_quic,with_clash_api" ./...
 go build -tags "with_utls,with_quic,with_clash_api" -o Proxy2API.exe .
 ```
 
-`with_utls`、`with_quic` 和 `with_clash_api` 保留 TLS 指纹、Hysteria/TUIC 等 QUIC 协议和流量 API 支持。启动参数保持为 `-config config.yaml`。
+`with_utls`、`with_quic` 和 `with_clash_api` 保留 TLS 指纹、Hysteria/TUIC 等 QUIC 协议和流量 API 支持。编译后可直接运行 EXE；`-config config.yaml` 仍可用于指定工作区位置，该文件无需存在。
 
 ## Star History
 
