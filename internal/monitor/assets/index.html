@@ -706,6 +706,15 @@
     .project-schedule-table .schedule-action { width: 1%; white-space: nowrap; }
     .subscription-summary { display: flex; gap: 20px; flex-wrap: wrap; color: var(--text-muted); font-size: 12px; }
     .subscription-summary strong { color: var(--text-main); font-weight: 600; }
+    .subscription-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .global-subscriptions th, .global-subscriptions td { padding-inline: 8px; white-space: nowrap; }
+    .global-subscriptions .subscription-source { width: 20%; min-width: 9em; max-width: 0; }
+    .global-subscriptions .subscription-projects { width: 12%; min-width: 6em; max-width: 0; }
+    .global-subscriptions .upstream-hint { overflow: hidden; text-overflow: ellipsis; }
+    .global-subscriptions .subscription-traffic, .global-subscriptions .traffic-usage-compact { width: auto; min-width: 0; }
+    .global-subscriptions .subscription-actions { flex-wrap: nowrap; gap: 4px; }
+    .global-subscriptions .subscription-actions .btn { padding-inline: 7px; }
+    .global-subscriptions .subscription-block-hint { white-space: normal; }
     @media (max-width: 760px) {
       .sidebar { width: 112px; flex: 0 0 112px; }
       .brand { padding: 0 10px; gap: 6px; font-size: 12px; }
@@ -5557,6 +5566,7 @@
       const knownStatuses = ['active', 'disabled', 'expired', 'quota_exhausted', 'error'];
       const globalView = !currentProjectID;
       const projectsHeader = document.getElementById('subscriptionProjectsHeader');
+      tbody.closest('table').classList.toggle('global-subscriptions', globalView);
       if (projectsHeader) projectsHeader.style.display = globalView ? '' : 'none';
       const usageHeader = document.getElementById('subscriptionUsageHeader');
       if (usageHeader) usageHeader.title = globalView
@@ -5628,15 +5638,15 @@
         return `<tr>
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
           <td><span class="badge ${badge}" title="${escapeHtml(statusTitle)}">${label}</span>${channelBadge}</td>
-          <td><div class="cell-trunc" style="max-width:300px;font-weight:500" title="${escapeHtml(item.url)}">${escapeHtml(item.name || item.url)}</div><div class="cell-trunc tt-mono" style="max-width:300px;font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
-          ${globalView ? `<td><div class="cell-trunc" style="max-width:220px" title="${escapeHtml(usedByText)}">${escapeHtml(usedByText)}</div></td>` : ''}
+          <td class="subscription-source"><div class="cell-trunc" style="max-width:300px;font-weight:500" title="${escapeHtml(item.name || item.url)}">${escapeHtml(item.name || item.url)}</div><div class="cell-trunc tt-mono" style="max-width:300px;font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint" title="${escapeHtml(item.upstream_summary)}">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
+          ${globalView ? `<td class="subscription-projects"><div class="cell-trunc" style="max-width:220px" title="${escapeHtml(usedByText)}">${escapeHtml(usedByText)}</div></td>` : ''}
           <td class="tt-mono">${renderSubscriptionNodeCount(item)}</td>
           <td><div class="tt-mono">${traffic}</div><div style="font-size:11px;color:var(--text-muted)">${remaining}</div></td>
           <td class="subscription-traffic">${renderTrafficUsage(item.usage, true)}</td>
           <td class="tt-mono">${item.expires_at > 0 ? formatDateTime(item.expires_at) : '-'}</td>
           <td class="tt-mono">${formatDateTime(item.last_refresh)}</td>
           <td>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <div class="subscription-actions">
               <button class="btn btn-sm" onclick="showSubscriptionModal('${escapeAttrJs(item.url)}')">${modifyLabel}</button>
               <button class="btn btn-sm ${item.enabled ? '' : 'btn-primary'}" onclick="toggleSubscription('${escapeAttrJs(item.url)}', ${item.enabled ? 'false' : 'true'})" ${enableBlocked ? 'disabled' : ''} ${enableHint ? `title="${escapeHtml(enableHint)}"` : ''}>${toggleLabel}</button>
               <button class="btn btn-sm" onclick="refreshManagedSubscription('${escapeAttrJs(item.url)}')">更新</button>
