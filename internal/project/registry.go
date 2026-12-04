@@ -57,6 +57,9 @@ func NewRegistry(parent context.Context, workspace *config.Workspace) (*Registry
 	if err != nil {
 		return nil, fmt.Errorf("加载共享源配置失败: %w", err)
 	}
+	if err := migrateSubscriptionUpdates(workspace, sharedCfg); err != nil {
+		return nil, err
+	}
 	r := &Registry{
 		workspace:        workspace,
 		parentCtx:        parent,
@@ -70,6 +73,7 @@ func NewRegistry(parent context.Context, workspace *config.Workspace) (*Registry
 	}
 	r.catalog = NewCatalogRuntime(parent, sharedCfg, r.sharedMu, r.reloadSharedConfigFromDisk,
 		WithCatalogProbeCoordinator(r.probeCoordinator),
+		WithCatalogFetchCoordinator(r.fetchCoordinator),
 		WithCatalogSystemProxyURL(r.systemProxyURL),
 		WithCatalogGlobalProbeTarget(r.probeTargetOverride),
 	)
@@ -121,10 +125,8 @@ func NewRegistry(parent context.Context, workspace *config.Workspace) (*Registry
 			return nil, err
 		}
 	}
-	if len(workspace.Projects) == 0 {
-		if err := r.catalog.Start(); err != nil {
-			log.Printf("[共享目录] 启动失败: %v", err)
-		}
+	if err := r.catalog.Start(); err != nil {
+		log.Printf("[共享目录] 启动失败: %v", err)
 	}
 	return r, nil
 }

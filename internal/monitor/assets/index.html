@@ -342,7 +342,7 @@
     .settings-page .setting-input { min-width: 0; min-height: 40px; border-radius: 8px; }
     .settings-page :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
     .settings-page .btn { justify-content: center; min-height: 36px; border-radius: 8px; }
-    .settings-titlebar .btn-primary { padding-inline: 16px; background: var(--primary-hover); border-color: var(--primary-hover); }
+    .settings-titlebar .btn { padding-inline: 16px; }
     .settings-page .btn:disabled { opacity: .6; cursor: default; }
     .settings-proxy-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 16px; }
     .settings-proxy-toggle { display: grid; grid-template-rows: auto 40px; align-items: center; gap: 7px; cursor: pointer; }
@@ -429,6 +429,7 @@
       .overview-grid { grid-template-columns: repeat(2, 1fr); }
     }
     .stat-panel {
+      display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px;
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -440,9 +441,9 @@
       transform: translateY(-2px);
       box-shadow: var(--shadow-md);
     }
-    .stat-title { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase; font-weight: 600; }
-    .stat-value { font-size: 28px; font-weight: 300; font-family: var(--font-mono); }
-    .stat-sub { font-size: 12px; color: var(--success); margin-top: 4px; display: flex; justify-content: space-between;}
+    .stat-title { font-size: 12px; color: var(--text-muted); margin-bottom: 0; text-transform: uppercase; font-weight: 600; }
+    .stat-value { font-size: 28px; font-weight: 300; font-family: var(--font-mono); min-width: 0; overflow-wrap: anywhere; }
+    .stat-sub { grid-column: 1 / -1; font-size: 12px; color: var(--success); margin-top: 4px; display: flex; justify-content: space-between;}
 
     /* Table */
     .panel {
@@ -458,6 +459,9 @@
       display: flex; justify-content: space-between; align-items: center;
     }
     .panel-title { font-size: 14px; font-weight: 600; }
+    .heading-with-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+    .heading-with-stats > :is(.panel-title, h3, strong) { margin: 0; flex: none; }
+    .panel-header:has(> .heading-with-stats) { gap: 12px; flex-wrap: wrap; }
     .table-container { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th {
@@ -663,19 +667,24 @@
     .table-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .table-tool { min-height: 34px; width: auto; min-width: 120px; padding: 6px 10px; }
     .table-search { min-width: 230px; flex: 1 1 230px; }
-    /* 看板搜索框要容下「搜索名称、标签、端口或出口 IP」这种长提示，且要能看清输入的 IP 片段，
-       比其它表格的搜索框更宽；窄屏由下面的媒体查询接管成整行。 */
-    #nodeSearchInput { min-width: 360px; flex: 1 1 360px; }
     .table-filter-bar {
       display: flex;
       align-items: center;
       gap: 8px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      overflow-x: auto;
       padding: 12px 16px;
       border-bottom: 1px solid var(--border);
       background: color-mix(in srgb, var(--bg-panel) 96%, var(--bg-hover));
     }
-    .table-filter-bar .table-search { min-width: 180px; }
+    .table-filter-bar > .table-tool { flex: 0 0 auto; width: auto; min-width: 120px; }
+    .table-filter-bar > .table-search { flex: 1 0 180px; min-width: 180px; }
+    .dashboard-node-filters > select.table-tool { min-width: 100px; }
+    .dashboard-node-filters #nodeSearchInput { flex: 1 1 240px; min-width: 180px; }
+    #nodeLatencySort { min-width: 200px; }
+    .debug-node-filters #debugSuccessSort { width: 220px; min-width: 220px; }
+    .dashboard-node-heading { gap: 12px; flex-wrap: wrap; }
+    .dashboard-node-heading > .selection-actions { margin-left: auto; justify-content: flex-end; }
     .table-result-count { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
     .table-result-count strong { color: var(--text-main); font-weight: 600; }
     .table-empty-state { display: none; text-align: center; padding: 40px; color: var(--text-muted); }
@@ -704,8 +713,20 @@
     .project-schedule-table .schedule-number { min-width: 100px; }
     .project-schedule-table .schedule-toggle { min-width: 130px; }
     .project-schedule-table .schedule-action { width: 1%; white-space: nowrap; }
-    .subscription-summary { display: flex; gap: 20px; flex-wrap: wrap; color: var(--text-muted); font-size: 12px; }
-    .subscription-summary strong { color: var(--text-main); font-weight: 600; }
+    .config-save-button { background: var(--success); border-color: var(--success); color: #fff; }
+    .config-save-button[data-save-state="dirty"] { background: #64748b; border-color: #64748b; }
+    .config-save-button[data-save-state="error"] { background: var(--error); border-color: var(--error); }
+    .subscription-panel-header { gap: 16px; flex-wrap: wrap; }
+    .subscription-header-meta { display: flex; align-items: center; justify-content: flex-end; gap: 16px; flex-wrap: wrap; min-width: 0; max-width: 100%; margin-left: auto; }
+    .subscription-batch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 12px; border-left: 1px solid var(--border); }
+    .selection-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .modal-footer:has(.selection-count) { align-items: center; flex-wrap: wrap; }
+    .modal-footer .selection-count { margin-right: 4px; }
+    .selection-count { color: var(--text-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .selection-count strong { color: var(--primary); }
+    .selection-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .subscription-batch-actions .btn { white-space: nowrap; }
+    .subscription-batch-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
     .subscription-actions { display: flex; gap: 6px; flex-wrap: wrap; }
     .global-subscriptions th, .global-subscriptions td { padding-inline: 8px; white-space: nowrap; }
     .global-subscriptions .subscription-source { width: 20%; min-width: 9em; max-width: 0; }
@@ -727,10 +748,12 @@
       .header-actions > * { flex: 0 0 auto; }
       .content { padding: 12px; }
       .table-tools { width: 100%; }
-      .table-tool, .table-search, .table-filter-bar .table-search { width: 100%; min-width: 0; }
+      .table-tool, .table-search { width: 100%; min-width: 0; }
       .table-pagination { align-items: flex-start; flex-direction: column; }
       .panel-header { align-items: flex-start; flex-direction: column; }
       .config-node-header-actions { width: 100%; justify-content: space-between; }
+      .subscription-header-meta { width: 100%; margin-left: 0; justify-content: flex-start; }
+      .subscription-batch-actions { width: 100%; padding-left: 0; border-left: 0; }
     }
 
     .toast-container { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; width: min(480px, calc(100vw - 48px)); z-index: 2000; pointer-events: none; }
@@ -773,23 +796,14 @@
       font-size: 14px; font-weight: 600; color: var(--text-main);
       z-index: 10;
     }
+    .chart-heading { position: absolute; top: 16px; left: 16px; right: 16px; z-index: 11; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+    .chart-heading .chart-title { position: static; }
     .chart-container { width: 100%; height: 100%; }
     .region-map-panel {
       height: 320px;
     }
-    .region-map-metrics {
-      position: absolute;
-      left: 16px;
-      right: 16px;
-      bottom: 10px;
-      z-index: 11;
-      pointer-events: none;
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 11px;
-      line-height: 1.2;
-      white-space: nowrap;
-    }
+    @media (max-width: 520px) { .overview-grid { grid-template-columns: 1fr; } }
+    .region-map-metrics { color: var(--text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
     .region-availability {
       width: 100%;
       height: 100%;
@@ -803,24 +817,12 @@
       color: var(--text-muted);
       font-size: 12px;
     }
-    .traffic-calendar-panel {
-      height: 320px;
-    }
-    .traffic-calendar-toolbar {
-      position: absolute;
-      top: 42px;
-      left: 16px;
-      right: 12px;
-      z-index: 10;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      color: var(--text-muted);
-      font-size: 12px;
-    }
-    .traffic-calendar-total { white-space: nowrap; }
+    .traffic-calendar-panel { display: flex; flex-direction: column; gap: 12px; height: 320px; }
+    .traffic-calendar-panel > .chart-heading { position: static; flex: none; }
+    .traffic-calendar-panel > .chart-container { flex: 1; min-height: 0; height: auto; }
+    .traffic-calendar-total { color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
     .traffic-calendar-month {
+      margin-left: auto;
       width: 132px;
       height: 32px;
       padding: 0 8px;
@@ -832,18 +834,9 @@
     }
     @media (max-width: 760px) {
       .region-map-panel { height: 320px; }
-      .region-map-metrics { bottom: 8px; font-size: 10px; }
+      .region-map-metrics { font-size: 10px; }
       .traffic-calendar-panel { height: 360px; }
-      .traffic-calendar-toolbar {
-        top: 58px;
-        left: 16px;
-        right: 16px;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 6px;
-      }
-      .traffic-calendar-total { white-space: normal; line-height: 1.4; }
-      .traffic-calendar-month { width: 100%; }
+      .traffic-calendar-month { width: 100%; margin-left: 0; }
     }
 
   </style>
@@ -864,7 +857,8 @@
     })();
   </script>
 <style>
-.upstream-editor {
+.upstream-editor { display: grid; gap: 20px; min-width: 0; }
+.upstream-config {
   display: grid; gap: 14px; padding: 16px; min-width: 0;
   border: 1px solid var(--border); border-radius: 8px;
 }
@@ -914,12 +908,10 @@
 .upstream-editor input { accent-color: var(--primary); }
 .upstream-editor [data-up=effective] label { display: block; }
 .upstream-editor [data-up=effective] label + label { margin-top: 6px; }
-.upstream-projects { margin: 0; max-height: 140px; overflow: auto; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 6px; }
-.upstream-projects .checkbox-row { padding: 7px 10px; overflow-wrap: anywhere; }
 .upstream-editor [data-up=retry] { justify-self: start; align-self: start; }
 .upstream-editor [data-up=error] { color: var(--error); font-size: 12px; }
 @media (max-width: 560px) {
-  .upstream-editor { padding: 12px; }
+  .upstream-config { padding: 12px; }
   .upstream-filters { grid-template-columns: 1fr; gap: 8px; }
 }
 
@@ -931,7 +923,7 @@
   max-height: calc(100dvh - 32px); overflow: hidden; border-radius: 14px;
   box-shadow: 0 18px 64px rgba(0, 0, 0, .24);
 }
-.source-dialog.subscription-dialog { width: min(660px, calc(100% - 32px)); }
+.source-dialog.source-item-dialog { width: min(660px, calc(100% - 32px)); }
 .source-dialog [hidden] { display: none !important; }
 .source-dialog .modal-header {
   flex: none; display: flex; align-items: center; gap: 12px; padding: 17px var(--form-pad);
@@ -951,8 +943,7 @@
   gap: 20px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--form-pad);
 }
 .source-dialog .modal-body > * { flex: none; min-width: 0; }
-.source-node-layout { display: grid; align-items: start; gap: 22px; grid-template-columns: minmax(0, 1fr) minmax(220px, .68fr); }
-.source-node-layout:has(.source-projects[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.source-node-layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 .source-fields { display: grid; min-width: 0; gap: 16px; }
 .source-dialog .form-group { min-width: 0; gap: 7px; }
 .source-dialog .form-group > label, .source-project-heading h3 { color: var(--text-main); font-size: 13px; font-weight: 600; }
@@ -978,6 +969,7 @@
 .node-mode-btn { border: 0; border-radius: 6px; min-height: 32px; padding: 5px 14px; background: transparent; color: var(--text-muted); font: 600 13px var(--font-ui); cursor: pointer; }
 .node-mode-btn[aria-pressed="true"] { color: var(--text-main); background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border), var(--shadow-sm); }
 .source-projects {
+  --form-tint: color-mix(in srgb, var(--primary) 9%, var(--bg-panel));
   min-width: 0; padding: 14px; background: color-mix(in srgb, var(--bg-input) 52%, var(--bg-panel));
   border: 1px solid var(--border); border-radius: 10px;
 }
@@ -986,16 +978,22 @@
 .source-project-count, .source-hint { font: 12px/1.5 var(--font-ui); color: var(--text-muted); overflow-wrap: anywhere; }
 .source-project-count { font-variant-numeric: tabular-nums; }
 .source-projects .checkbox-grid {
-  margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
-  gap: 4px; max-height: 174px; overflow-y: auto; padding: 2px;
+  margin: 0; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start;
+  gap: 8px; max-height: 174px; overflow-y: auto; padding: 2px;
 }
-.source-dialog .checkbox-row {
+:is(.source-dialog, .source-projects) .checkbox-row {
   min-width: 0; min-height: 34px; padding: 6px 9px; gap: 9px; border: 1px solid transparent;
   background: transparent; color: var(--text-main); font-size: 13px; overflow-wrap: anywhere; transition: none;
 }
-.source-dialog .checkbox-row:has(:checked) { background: var(--form-tint); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
-.source-dialog .checkbox-row:hover, .source-dialog .checkbox-row:focus-within { border-color: var(--primary); }
-.source-dialog .checkbox-row input { flex: none; accent-color: var(--primary); }
+:is(.source-dialog, .source-projects) .checkbox-row:has(:checked) { background: var(--form-tint); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+:is(.source-dialog, .source-projects) .checkbox-row:hover, :is(.source-dialog, .source-projects) .checkbox-row:focus-within { border-color: var(--primary); }
+:is(.source-dialog, .source-projects) .checkbox-row input { flex: none; accent-color: var(--primary); }
+.source-projects .checkbox-row {
+  flex: 0 1 auto; width: fit-content; max-width: 100%; padding: 6px 12px;
+  border-color: var(--border); background: var(--bg-input);
+}
+.source-projects .checkbox-row > span { min-width: 0; }
+.source-projects .checkbox-row:has(:disabled) { cursor: default; }
 .source-project-actions { margin-top: 6px; }
 .source-link {
   border: 0; padding: 4px 2px; background: transparent; color: color-mix(in srgb, var(--primary) 65%, var(--text-main));
@@ -1015,22 +1013,7 @@
 .source-project-footer { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 10px; }
 .source-project-footer .source-project-actions, .source-project-footer .source-hint { margin: 0; }
 .source-project-footer .source-link:disabled { color: var(--text-muted); opacity: .6; cursor: default; text-decoration: none; }
-@media (min-width: 681px) {
-  .source-node-layout { align-items: stretch; }
-  #nodeSingleFields { grid-template-rows: 1fr auto; }
-  .source-node-layout:has(#nodeSingleFields:not([hidden])) #nodeProjectSection {
-    display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; background: transparent;
-  }
-  .source-node-layout:has(#nodeSingleFields:not([hidden])) .source-project-heading,
-  .node-uri-field > label { display: flex; align-items: center; min-height: 20px; margin: 0; }
-  .node-uri-field textarea, .node-scope-options { flex: 1; }
-  .source-node-layout:has(#nodeSingleFields:not([hidden])) .node-scope-options {
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input);
-  }
-  .node-scope-options .source-project-footer { margin-top: auto; }
-  .node-scope-options .checkbox-grid { grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr)); }
-}
-.source-dialog .upstream-editor { background: color-mix(in srgb, var(--bg-input) 28%, var(--bg-panel)); border-radius: 10px; }
+.source-dialog .upstream-config { background: color-mix(in srgb, var(--bg-input) 28%, var(--bg-panel)); border-radius: 10px; }
 .source-dialog .modal-footer {
   flex: none; align-items: center; gap: 8px; padding: 12px var(--form-pad);
   background: color-mix(in srgb, var(--bg-input) 34%, var(--bg-panel));
@@ -1077,7 +1060,7 @@
   .source-dialog .modal-body { gap: 16px; }
   .source-dialog .modal-header { padding-block: 12px; }
   .source-dialog .modal-header h2 { font-size: 18px; }
-  .source-projects .checkbox-grid { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); max-height: 144px; }
+  .source-projects .checkbox-grid { max-height: 144px; }
   .source-project-picker { --project-list-height: clamp(150px, 28dvh, 204px); }
   .source-dialog .modal-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); flex-wrap: wrap; }
   .modal.project-dialog { height: min(620px, calc(100dvh - 16px)); }
@@ -1085,9 +1068,103 @@
   .project-form-tabs { padding-inline: 8px; }
 }
 @media (pointer: coarse) {
-  .source-dialog :is(.node-mode-btn, .dialog-close, .btn, .checkbox-row, .source-link) { min-height: 40px; }
+  :is(.source-dialog, .source-projects) :is(.node-mode-btn, .dialog-close, .btn, .checkbox-row, .source-link) { min-height: 40px; }
   .source-project-actions { gap: 14px; }
 }
+
+/* Shared project search fields and searchable single-project selectors. */
+.project-search-field {
+  display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; min-height: 38px;
+  padding: 0 9px 0 11px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--bg-input); color: var(--text-muted);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.project-search-field:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
+.project-search-field > svg { width: 16px; height: 16px; flex: none; pointer-events: none; }
+.project-search-field > input[type=search] {
+  flex: 1; width: 0; min-width: 0; min-height: 36px; margin: 0; padding: 7px 0;
+  border: 0; border-radius: 0; outline: none !important; box-shadow: none; background: transparent;
+  color: var(--text-main); font: 13px/1.4 var(--font-ui);
+}
+.project-search-field > input::placeholder { color: var(--text-muted); opacity: .85; }
+.project-search-field input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.project-search-clear {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.project-search-clear:hover { background: var(--bg-hover); color: var(--text-main); }
+.project-search-clear:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.project-search-clear svg { width: 14px; height: 14px; }
+.project-search-field[hidden], .project-search-clear[hidden], .project-select-popup[hidden],
+.project-select-results [hidden], .source-project-picker [hidden] { display: none !important; }
+.table-tools .project-search-field { width: auto; flex: 1 1 240px; min-width: min(240px, 100%); }
+.project-select-widget { position: relative; width: 100%; min-width: 0; }
+.project-select-trigger {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 8px 11px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--bg-panel);
+  color: var(--text-main); font: 13px/1.4 var(--font-ui); text-align: left; cursor: pointer;
+}
+.project-select-trigger > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-select-trigger > svg { width: 14px; height: 14px; flex: none; color: var(--text-muted); }
+.project-select-trigger:hover, .project-select-trigger[aria-expanded=true] { border-color: var(--primary); }
+.project-select-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.project-switcher .project-select-widget { width: 210px; }
+.project-select-popup {
+  position: absolute; z-index: 80; top: calc(100% + 6px); left: 0; width: max(100%, 280px);
+  max-width: calc(100vw - 32px); padding: 10px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg-panel); box-shadow: 0 12px 32px rgb(0 0 0 / .18);
+}
+.project-select-results { display: grid; gap: 3px; max-height: min(260px, 42dvh); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
+.project-select-option {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0;
+  border-radius: 7px; background: transparent; color: var(--text-main); text-align: left;
+  font: 13px/1.5 var(--font-ui); overflow-wrap: anywhere; cursor: pointer;
+}
+.project-select-option:hover, .project-select-option:focus-visible { background: var(--bg-hover); outline: none; }
+.project-select-option[aria-pressed=true] { background: color-mix(in srgb, var(--primary) 12%, var(--bg-panel)); color: var(--primary); }
+.project-select-option > span:first-child { flex: 1; min-width: 0; }
+.project-select-empty { padding: 16px 8px; text-align: center; color: var(--text-muted); font: 12px/1.6 var(--font-ui); }
+.modal-backup .project-select-popup { position: static; width: 100%; max-width: none; margin-top: 6px; box-shadow: none; }
+@media (max-width: 760px) {
+  .project-switcher .project-select-widget { width: 100%; }
+  .project-select-popup { width: max(100%, 240px); }
+}
+
+/* Keep project filters beside their headings and update controls on one row. */
+.source-project-heading { flex-wrap: nowrap; gap: 12px; }
+.project-heading-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.project-heading-meta > :is(h3, strong) { margin: 0; white-space: nowrap; }
+.source-project-heading > .project-heading-meta { flex-shrink: 1; min-width: min-content; }
+.source-project-heading.project-heading-with-hint { align-items: stretch; }
+.project-heading-with-hint .project-heading-meta { justify-content: center; }
+.project-heading-with-hint .source-hint { margin: 0; max-width: 200px; font-size: 11px; }
+.source-project-actions > .source-project-count { margin-right: 4px; }
+.source-project-heading > .project-search-field {
+  flex: 0 1 230px; width: 230px; min-width: 112px; margin-left: auto; min-height: 34px;
+}
+.source-project-heading .project-search-field > input[type=search] { min-height: 32px; font-size: 12px; }
+.project-list-heading { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px; }
+.project-list-heading > .heading-with-stats { margin-right: auto; }
+.project-list-filters > .project-search-field { flex: 1 0 180px; width: auto; min-width: 180px; min-height: 34px; }
+.project-list-filters .project-search-field > input[type=search] { min-height: 32px; }
+.project-select-popup .source-project-heading { margin-bottom: 0; gap: 10px; }
+.project-select-popup .source-project-heading > strong { flex: none; color: var(--text-main); font-size: 12px; }
+.subscription-update-row { display: flex; align-items: center; gap: 100px; min-width: 0; }
+.subscription-update-row > .checkbox-row { flex: none; margin: 0; white-space: nowrap; }
+.subscription-update-interval { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.subscription-update-interval > label { flex: none; color: var(--text-main); white-space: nowrap; }
+.subscription-update-interval > input { width: 112px; min-width: 60px; min-height: 36px; }
+.subscription-update-settings:has(#subscriptionUpdateIntervalGroup[hidden]) #subscriptionUpdateIntervalHint { display: none; }
+@media (max-width: 680px) {
+  .source-project-heading, .project-list-heading { gap: 8px; }
+  .project-heading-with-hint .source-hint { max-width: 132px; }
+  .source-project-heading > .project-search-field { flex-basis: 170px; width: 170px; padding-inline: 8px; gap: 6px; }
+  .subscription-update-row { gap: 10px; }
+  .subscription-update-row > .checkbox-row { padding-inline: 4px; gap: 6px; }
+  .subscription-update-interval { gap: 6px; flex: 1; }
+  .subscription-update-interval > input { width: 100%; max-width: 112px; }
+}
+
 </style>
 </head>
 <body>
@@ -1177,28 +1254,41 @@
           <div class="project-management-heading">
             <div class="project-management-title">项目管理</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn" type="button" onclick="showSystemPortsModal()">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
-              查看端口占用
-            </button>
             <button class="btn btn-primary" type="button" onclick="showProjectModal()">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
               新建项目
+            </button>
+            <button class="btn" type="button" onclick="showSystemPortsModal()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
+              查看端口占用
             </button>
             </div>
           </div>
           <div class="project-management-grid">
             <section class="panel project-list-panel">
-              <div class="panel-header">
-                <div class="panel-title">项目列表</div>
-                <div class="table-tools">
-                  <input id="projectSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索项目名称或 ID" aria-label="搜索项目" oninput="resetTablePage('projects');renderProjectManagement()" />
+              <div class="panel-header project-list-heading">
+                <div class="heading-with-stats">
+                  <div class="panel-title">项目列表</div>
+                </div>
+                <div class="selection-actions">
+                  <span class="selection-count" aria-live="polite">已选 <strong id="projectSelectedCount">0</strong></span>
                   <button class="btn btn-sm btn-danger" type="button" id="projectBatchDeleteBtn" onclick="deleteSelectedProjects()" disabled>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>
                     <span id="projectBatchDeleteLabel">批量删除</span>
                   </button>
-                  <span class="badge badge-offline" id="projectTotalBadge">0 个项目</span>
                 </div>
+              </div>
+              <div class="table-filter-bar project-list-filters">
+                <select id="projectStatusFilter" class="setting-input table-tool" aria-label="项目状态筛选" onchange="resetTablePage('projects');renderProjectManagement()">
+                  <option value="all">全部状态</option>
+                  <option value="running">运行中</option>
+                  <option value="cooldown">冷却中</option>
+                  <option value="stopped">已停止</option>
+                  <option value="starting">启动中</option>
+                  <option value="stopping">停止中</option>
+                  <option value="failed">启动失败</option>
+                </select>
+                <input id="projectSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索名称或 ID" aria-label="搜索项目" oninput="resetTablePage('projects');renderProjectManagement()" />
               </div>
               <div class="project-table-wrap">
                 <table class="project-table">
@@ -1264,18 +1354,22 @@
 
         <div class="charts-grid">
           <div class="chart-panel region-map-panel">
-            <div class="chart-title">全球节点延迟分布 (Global Latency)</div>
+            <div class="chart-heading">
+              <div class="chart-title">全球节点延迟分布 (Global Latency)</div>
+              <div class="region-map-metrics" id="regionMapMetrics" aria-label="国家、延迟、可用统计"></div>
+            </div>
             <div class="region-availability" id="regionAvailability" role="img" aria-label="全球节点地域分布与最优节点延迟图"></div>
-            <div class="region-map-metrics" id="regionMapMetrics" aria-label="国家、延迟、可用统计"></div>
           </div>
           <div class="chart-panel">
             <div class="chart-title" id="trafficChartTitle">实时流量带宽 (Real-time Traffic)</div>
             <div class="chart-container" id="trafficChart"></div>
           </div>
           <div class="chart-panel traffic-calendar-panel">
-            <div class="chart-title">月度总流量 (Monthly Total Traffic)</div>
-            <div class="traffic-calendar-toolbar">
-              <span class="traffic-calendar-total" id="trafficCalendarTotal">加载中...</span>
+            <div class="chart-heading">
+              <div class="heading-with-stats">
+                <div class="chart-title">月度总流量 (Monthly Total Traffic)</div>
+                <span class="traffic-calendar-total" id="trafficCalendarTotal">加载中...</span>
+              </div>
               <input class="traffic-calendar-month" id="trafficCalendarMonth" type="month" aria-label="流量统计月份" onchange="loadTrafficCalendar(true)" />
             </div>
             <div class="chart-container" id="trafficCalendarChart" role="img" aria-label="按日展示总流量的月度日历图"></div>
@@ -1283,46 +1377,47 @@
         </div>
 
         <div class="panel">
-          <div class="panel-header">
-            <div class="panel-title">节点监控列表</div>
-            <div class="table-tools">
+          <div class="panel-header dashboard-node-heading">
+            <div class="panel-title">节点列表</div>
+            <div class="selection-actions">
               <button class="btn btn-sm btn-primary" id="stickyNodeResetBtn" style="display:none" onclick="setStickyNode('')">取消指定</button>
               <!-- 批量操作按钮组 -->
-              <div id="batchActionsButtons" style="display:none; gap:8px; align-items:center; padding-left: 12px; border-left: 1px solid var(--border);">
-                <span style="color: var(--text-muted); font-size: 12px;">已选 <strong id="selectedCount" style="color: var(--primary);">0</strong></span>
-                <button class="btn btn-sm btn-primary" onclick="batchProbeNodes()" title="批量探测选中节点">🔍 探测</button>
-                <button class="btn btn-sm btn-success" id="batchReleaseBtn" onclick="batchReleaseNodes()" title="解除选中节点的定时或永久拉黑">✅ 解封</button>
-                <button class="btn btn-sm" id="batchBlacklistBtn" onclick="batchBlacklistNodes()" style="background: var(--error); color: white;" title="批量拉黑选中节点">🚫 拉黑</button>
-                <button class="btn btn-sm" onclick="clearNodeSelection()" title="取消选择">✖</button>
+              <div id="batchActionsButtons" class="selection-actions">
+                <span class="selection-count" aria-live="polite">已选 <strong id="selectedCount">0</strong></span>
+                <button class="btn btn-sm btn-primary" onclick="batchProbeNodes()" title="批量探测选中节点" disabled>🔍 探测</button>
+                <button class="btn btn-sm btn-success" id="batchReleaseBtn" onclick="batchReleaseNodes()" title="解除选中节点的定时或永久拉黑" disabled>✅ 解封</button>
+                <button class="btn btn-sm" id="batchBlacklistBtn" onclick="batchBlacklistNodes()" style="background: var(--error); color: white;" title="批量拉黑选中节点" disabled>🚫 拉黑</button>
               </div>
-              <select id="nodeStatusFilter" class="setting-input table-tool" onchange="applyNodeFilters(true)" title="状态筛选">
-                <option value="all">全部状态</option>
-                <option value="healthy">在线</option>
-                <option value="error">异常</option>
-                <option value="blocked">拉黑</option>
-                <option value="jailed">小黑屋</option>
-                <option value="unknown">未测试</option>
-              </select>
-              <select id="nodeLatencySort" class="setting-input table-tool" onchange="applyNodeFilters(true)" title="排序方式">
-                <option value="default">默认排序</option>
-                <option value="asc">延迟从低到高</option>
-                <option value="desc">延迟从高到低</option>
-                <option value="usage_desc">节点流量从高到低</option>
-                <option value="usage_asc">节点流量从低到高</option>
-                <option value="success_desc">拨号成功率从高到低</option>
-                <option value="success_asc">拨号成功率从低到高</option>
-                <option value="score_desc">调度分从高到低</option>
-                <option value="score_asc">调度分从低到高</option>
-              </select>
-              <select id="nodeRegionFilter" class="setting-input table-tool" onchange="filterByRegion(this.value)" title="区域筛选">
-                <option value="all">全部区域</option>
-              </select>
-              <select id="nodeSourceFilter" class="setting-input table-tool" onchange="filterByNodeSource(this.value)" title="订阅来源筛选">
-                <option value="all">全部订阅来源</option>
-                <option value="__non_subscription__">非订阅节点</option>
-              </select>
-              <input id="nodeSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索名称、标签、端口或出口 IP" title="支持名称 / 标签 / 端口 / 地区 / 出口 IP 的模糊匹配，IP 可用 * 通配（如 104.28.*）" oninput="applyNodeFilters(true)" />
             </div>
+          </div>
+          <div class="table-filter-bar dashboard-node-filters">
+            <select id="nodeStatusFilter" class="setting-input table-tool" onchange="applyNodeFilters(true)" title="状态筛选">
+              <option value="all">全部状态</option>
+              <option value="healthy">在线</option>
+              <option value="error">异常</option>
+              <option value="blocked">拉黑</option>
+              <option value="jailed">小黑屋</option>
+              <option value="unknown">未测试</option>
+            </select>
+            <select id="nodeLatencySort" class="setting-input table-tool" onchange="applyNodeFilters(true)" title="排序方式">
+              <option value="default">默认排序</option>
+              <option value="asc">延迟从低到高</option>
+              <option value="desc">延迟从高到低</option>
+              <option value="usage_desc">节点流量从高到低</option>
+              <option value="usage_asc">节点流量从低到高</option>
+              <option value="success_desc">拨号成功率从高到低</option>
+              <option value="success_asc">拨号成功率从低到高</option>
+              <option value="score_desc">调度分从高到低</option>
+              <option value="score_asc">调度分从低到高</option>
+            </select>
+            <select id="nodeRegionFilter" class="setting-input table-tool" onchange="filterByRegion(this.value)" title="区域筛选">
+              <option value="all">全部区域</option>
+            </select>
+            <select id="nodeSourceFilter" class="setting-input table-tool" onchange="filterByNodeSource(this.value)" title="订阅来源筛选">
+              <option value="all">全部订阅来源</option>
+              <option value="__non_subscription__">非订阅节点</option>
+            </select>
+            <input id="nodeSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索名称、标签、端口或出口 IP" title="支持名称 / 标签 / 端口 / 地区 / 出口 IP 的模糊匹配，IP 可用 * 通配（如 104.28.*）" oninput="applyNodeFilters(true)" />
           </div>
           <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量与记录时效；实际选点还会考虑连接数、探索和重试。</div>
           <div class="table-container">
@@ -1373,22 +1468,24 @@
           <div class="table-container">
             <table class="project-schedule-table">
               <thead><tr><th>项目</th><th>探测目标</th><th>探测间隔</th><th>探测超时</th><th>并发数</th><th>操作</th></tr></thead>
-              <tbody id="projectProbeSettingsTableBody"></tbody>
+              <tbody id="projectProbeSettingsTableBody" oninput="updateProjectProbeSaveState(event.target.closest('tr'))" onchange="updateProjectProbeSaveState(event.target.closest('tr'))"></tbody>
             </table>
             <div id="projectProbeGlobalHint" style="display:none; padding:10px 16px; font-size:11px; color:var(--text-muted);">
-              探测目标由「系统设置 → 订阅代理与测试」统一控制。关闭「统一覆盖所有项目」即可恢复按项目配置。
+              探测目标由系统配置统一控制。关闭「统一覆盖所有项目」即可恢复按项目配置。
             </div>
           </div>
         </div>
 
         <div class="panel">
           <div class="panel-header">
-            <div class="panel-title">节点定义</div>
-            <div class="config-node-header-actions">
-              <div class="table-result-count">显示 <strong id="configNodeVisibleCount">0</strong> / <span id="configNodeTotalCount">0</span></div>
+            <div class="heading-with-stats">
+              <div class="panel-title">节点列表</div>
+            </div>
+            <div class="config-node-header-actions selection-actions">
+              <span class="selection-count" aria-live="polite">已选 <strong id="configNodeSelectedCount">0</strong></span>
               <button type="button" class="btn btn-sm" id="configNodeBatchEditBtn" onclick="showBatchNodeEdit()" disabled>批量编辑</button>
               <button type="button" class="btn btn-sm btn-danger" id="configNodeBatchDeleteBtn" onclick="deleteSelectedConfigNodes()" disabled>
-                删除选中（<span id="configNodeSelectedCount">0</span>）
+                删除选中
               </button>
             </div>
           </div>
@@ -1428,32 +1525,25 @@
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:20px; flex-wrap:wrap;">
           <h2 style="font-size:18px;">订阅配置</h2>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="subscriptionRefreshAllBtn" class="btn" onclick="refreshManagedSubscription('')">更新全部</button>
-            <button class="btn btn-primary" onclick="showSubscriptionModal()">添加订阅</button>
-          </div>
-        </div>
-
-        <div class="panel" id="projectSubscriptionSettingsPanel" style="margin-bottom:16px;">
-          <div class="panel-header">
-            <div class="panel-title">项目订阅更新配置</div>
-          </div>
-          <div class="table-container">
-            <table class="project-schedule-table">
-              <thead><tr><th>项目</th><th>自动更新</th><th>更新间隔</th><th>操作</th></tr></thead>
-              <tbody id="projectSubscriptionSettingsTableBody"></tbody>
-            </table>
+            <button class="btn btn-primary" onclick="showSubscriptionModal()">➕ 添加订阅</button>
+            <button id="subscriptionRefreshAllBtn" class="btn" onclick="refreshManagedSubscription('')">🔄 更新全部</button>
           </div>
         </div>
 
         <div class="panel">
-          <div class="panel-header">
-            <div class="panel-title">订阅状态 · <span id="currentSubscriptionProjectName">-</span></div>
-            <div class="subscription-summary">
-              <span>订阅 <strong id="subscriptionTotalCount">0</strong></span>
-              <span>有效节点 <strong id="subscriptionActiveNodes">0</strong></span>
-              <span>下次刷新 <strong id="subscriptionNextRefresh">-</strong></span>
-              <span>上次更新 <strong id="subscriptionFetchStats">-</strong></span>
-              <span>显示 <strong id="subscriptionVisibleCount">0</strong></span>
+          <div class="panel-header subscription-panel-header">
+            <div class="heading-with-stats">
+              <div class="panel-title">订阅列表</div>
+            </div>
+            <div class="subscription-header-meta">
+              <div id="subscriptionBatchButtons" class="subscription-batch-actions">
+                <span class="selection-count" aria-live="polite">已选 <strong id="subscriptionSelectedCount">0</strong></span>
+                <button id="subscriptionRefreshSelectedBtn" class="btn btn-sm" onclick="batchRefreshSubscriptions()" title="批量更新选中订阅" disabled>🔄 更新</button>
+                <button class="btn btn-sm" onclick="batchToggleSubscriptions(true)" style="background: var(--success); color: white;" title="批量启用选中订阅" disabled>✅ 启用</button>
+                <button class="btn btn-sm" onclick="batchToggleSubscriptions(false)" style="background: var(--warning); color: #000;" title="批量禁用选中订阅" disabled>🚫 禁用</button>
+                <button class="btn btn-sm" onclick="batchApplyToProjects()" style="background: var(--primary); color: white;" title="批量应用到项目" disabled>📋 应用</button>
+                <button id="subscriptionBatchDeleteBtn" class="btn btn-sm" onclick="batchDeleteSubscriptions()" style="background: var(--error); color: white;" title="批量删除选中订阅" disabled>🗑 删除</button>
+              </div>
             </div>
           </div>
           <div class="table-filter-bar">
@@ -1478,20 +1568,10 @@
               <option value="usage_desc">使用流量降序</option>
             </select>
             <input id="subscriptionSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索订阅名称或 URL" oninput="resetTablePage('subscriptions');renderSubscriptions()" />
-            <!-- 批量操作按钮组 -->
-            <div id="subscriptionBatchButtons" style="display:none; gap:8px; align-items:center; padding-left: 12px; border-left: 1px solid var(--border);">
-              <span style="color: var(--text-muted); font-size: 12px;">已选 <strong id="subscriptionSelectedCount" style="color: var(--primary);">0</strong></span>
-              <button class="btn btn-sm" onclick="batchRefreshSubscriptions()" title="批量更新选中订阅">🔄 更新</button>
-              <button class="btn btn-sm" onclick="batchToggleSubscriptions(true)" style="background: var(--success); color: white;" title="批量启用选中订阅">✅ 启用</button>
-              <button class="btn btn-sm" onclick="batchToggleSubscriptions(false)" style="background: var(--warning); color: #000;" title="批量禁用选中订阅">⏸ 禁用</button>
-              <button class="btn btn-sm" onclick="batchApplyToProjects()" style="background: var(--primary); color: white;" title="批量应用到项目">📋 应用</button>
-              <button class="btn btn-sm" onclick="batchDeleteSubscriptions()" style="background: var(--error); color: white;" title="批量删除选中订阅">🗑 删除</button>
-              <button class="btn btn-sm" onclick="clearSubscriptionSelection()" title="取消选择">✖</button>
-            </div>
           </div>
           <div class="table-container">
             <table>
-              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th>订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th>操作</th></tr></thead>
+              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th>订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th>下次更新</th><th>操作</th></tr></thead>
               <tbody id="subscriptionsTableBody"></tbody>
             </table>
             <div id="subscriptionsEmptyState" class="table-empty-state">暂无订阅</div>
@@ -1546,16 +1626,16 @@
 
         <div class="panel">
           <div class="panel-header">
-            <div class="panel-title">节点质量分析</div>
-            <div class="table-tools">
-              <input id="debugNodeSearch" class="setting-input table-tool table-search" type="search" placeholder="搜索节点名称、标签、IP 或端口" oninput="resetTablePage('debugNodes');renderDebugNodes()" />
-              <select id="debugSuccessSort" class="setting-input table-tool" onchange="resetTablePage('debugNodes');renderDebugNodes()">
-                <option value="desc">拨号成功率从高到低</option>
-                <option value="asc">拨号成功率从低到高</option>
-                <option value="score_desc">调度分从高到低</option>
-                <option value="score_asc">调度分从低到高</option>
-              </select>
-            </div>
+            <div class="panel-title">节点质量列表</div>
+          </div>
+          <div class="table-filter-bar debug-node-filters">
+            <select id="debugSuccessSort" class="setting-input table-tool" aria-label="节点质量排序" onchange="resetTablePage('debugNodes');renderDebugNodes()">
+              <option value="desc">拨号成功率从高到低</option>
+              <option value="asc">拨号成功率从低到高</option>
+              <option value="score_desc">调度分从高到低</option>
+              <option value="score_asc">调度分从低到高</option>
+            </select>
+            <input id="debugNodeSearch" class="setting-input table-tool table-search" type="search" aria-label="搜索节点名称或 IP" placeholder="搜索节点名称或 IP" oninput="resetTablePage('debugNodes');renderDebugNodes()" />
           </div>
           <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量与记录时效；实际选点还会考虑连接数、探索和重试。</div>
           <div class="table-container">
@@ -1582,7 +1662,7 @@
           <header class="settings-toolbar">
             <div class="settings-titlebar">
               <h1>系统设置</h1>
-              <button type="submit" class="btn btn-primary" form="systemSettingsForm" id="settingsSaveBtn">保存配置</button>
+              <button type="submit" class="btn config-save-button" form="systemSettingsForm" id="settingsSaveBtn" data-save-state="saved" title="配置已保存">保存配置</button>
             </div>
             <div class="settings-nav-row">
               <div class="settings-tabs" role="tablist" aria-label="系统设置分区">
@@ -1714,6 +1794,7 @@
       <form onsubmit="saveUpstreamDialog(event)">
         <div class="modal-body" id="upstreamModalBody"></div>
         <div class="modal-footer">
+          <span class="selection-count" aria-live="polite">已选节点 <strong id="upstreamSelectedNodeCount">0</strong></span>
           <button type="button" class="btn" onclick="document.getElementById('upstreamModalOverlay').classList.remove('show')">取消</button>
           <button type="submit" class="btn btn-primary" id="upstreamSaveButton">保存并生效</button>
         </div>
@@ -1723,7 +1804,7 @@
 
   <!-- Node Edit Modal -->
   <div class="modal-overlay" id="nodeModalOverlay">
-    <div class="modal source-dialog" role="dialog" aria-modal="true" aria-labelledby="nodeModalTitle">
+    <div class="modal source-dialog source-item-dialog" role="dialog" aria-modal="true" aria-labelledby="nodeModalTitle">
       <header class="modal-header">
         <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m9 11 6-4m-6 6 6 4"/></svg>
         <h2 id="nodeModalTitle" tabindex="-1">添加节点</h2>
@@ -1757,22 +1838,25 @@
                 </div>
               </div>
             <section class="source-projects" id="nodeProjectSection" aria-labelledby="nodeProjectsTitle" hidden>
-              <div class="source-project-heading">
-                <h3 id="nodeProjectsTitle">项目可用范围</h3>
-                <span class="source-project-count" id="nodeProjectCount" aria-live="polite"></span>
+              <div class="source-project-heading project-heading-with-hint">
+                <div class="project-heading-meta">
+                  <h3 id="nodeProjectsTitle">项目可用范围</h3>
+                  <p id="nodeProjectHint" class="source-hint"></p>
+                </div>
+                <input type="search" class="setting-input source-project-search" id="nodeProjectSearch" placeholder="搜索名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="nodeProjectCheckboxes" autocomplete="off" spellcheck="false" />
               </div>
-              <div class="source-project-picker node-scope-options">
-                <input type="search" class="setting-input source-project-search" id="nodeProjectSearch" placeholder="搜索项目名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="nodeProjectCheckboxes" autocomplete="off" spellcheck="false" />
+              <div class="source-project-picker">
                 <div class="source-project-list" id="nodeProjectList">
                   <div class="checkbox-grid" id="nodeProjectCheckboxes" onchange="updateNodeProjectSummary()"></div>
                   <p class="source-hint source-project-empty" id="nodeProjectEmpty" role="status" hidden>没有匹配的项目</p>
                 </div>
                 <div class="source-project-footer">
                   <div class="source-project-actions" id="nodeProjectActions">
+                    <span class="source-project-count" id="nodeProjectCount" aria-live="polite">已选 0 / 0</span>
                     <button type="button" class="source-link" id="nodeProjectSelectAll" onclick="setVisibleSourceProjects('node', 'select')">全选<span hidden>匹配项</span></button>
+                    <button type="button" class="source-link" id="nodeProjectInvert" onclick="setVisibleSourceProjects('node', 'invert')">反选<span hidden>匹配项</span></button>
                     <button type="button" class="source-link" id="nodeProjectClear" onclick="setVisibleSourceProjects('node', 'clear')">清空<span hidden>匹配项</span></button>
                   </div>
-                  <p id="nodeProjectHint" class="source-hint"></p>
                 </div>
               </div>
             </section>
@@ -1790,7 +1874,7 @@
   </div>
 
   <div class="modal-overlay" id="subscriptionModalOverlay">
-    <div class="modal source-dialog subscription-dialog" role="dialog" aria-modal="true" aria-labelledby="subscriptionModalTitle">
+    <div class="modal source-dialog source-item-dialog subscription-dialog" role="dialog" aria-modal="true" aria-labelledby="subscriptionModalTitle">
       <header class="modal-header">
         <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="18" r="1.5" fill="currentColor" stroke="none"/><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/></svg>
         <h2 id="subscriptionModalTitle" tabindex="-1">添加订阅</h2>
@@ -1803,24 +1887,38 @@
             <input type="url" id="subscriptionURL" class="source-entry" aria-describedby="subscriptionScopeHint" oninput="invalidateUpstreamTest('subscriptionUpstreamEditor')" required spellcheck="false" placeholder="https://example.com/subscribe" />
             <p class="source-hint" id="subscriptionScopeHint"></p>
           </div>
+          <div class="form-group subscription-update-settings">
+            <div class="subscription-update-row">
+              <label class="checkbox-row" for="subscriptionAutoUpdate"><input type="checkbox" id="subscriptionAutoUpdate" aria-controls="subscriptionUpdateIntervalGroup" onchange="toggleSubscriptionUpdateInterval()" /><span>自动更新</span></label>
+              <div class="subscription-update-interval" id="subscriptionUpdateIntervalGroup" hidden>
+                <label for="subscriptionUpdateInterval">更新间隔</label>
+                <input type="text" id="subscriptionUpdateInterval" class="setting-input" value="24h" placeholder="24h" aria-describedby="subscriptionUpdateIntervalHint" required disabled />
+              </div>
+            </div>
+            <p class="source-hint" id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。</p>
+            <p class="source-hint">更新设置和订阅内容会同步到所有使用此订阅的项目。</p>
+          </div>
           <input type="hidden" id="subscriptionOriginalURL" />
           <section class="source-projects" id="subscriptionProjectSection" aria-labelledby="subscriptionProjectsTitle" hidden>
-            <div class="source-project-heading">
-              <h3 id="subscriptionProjectsTitle">使用此订阅的项目</h3>
-              <span class="source-project-count" id="subscriptionProjectCount" aria-live="polite"></span>
+            <div class="source-project-heading project-heading-with-hint">
+              <div class="project-heading-meta">
+                <h3 id="subscriptionProjectsTitle">使用此订阅的项目</h3>
+                <p class="source-hint" id="subscriptionProjectHint"></p>
+              </div>
+              <input type="search" class="setting-input source-project-search" id="subscriptionProjectSearch" placeholder="搜索名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="subscriptionProjectCheckboxes" autocomplete="off" spellcheck="false" />
             </div>
             <div class="source-project-picker">
-              <input type="search" class="setting-input source-project-search" id="subscriptionProjectSearch" placeholder="搜索项目名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="subscriptionProjectCheckboxes" autocomplete="off" spellcheck="false" />
               <div class="source-project-list" id="subscriptionProjectList">
                 <div class="checkbox-grid" id="subscriptionProjectCheckboxes" onchange="updateSubscriptionProjectSummary()"></div>
                 <p class="source-hint source-project-empty" id="subscriptionProjectEmpty" role="status" hidden>没有匹配的项目</p>
               </div>
               <div class="source-project-footer">
                 <div class="source-project-actions" id="subscriptionProjectActions">
+                  <span class="source-project-count" id="subscriptionProjectCount" aria-live="polite">已选 0 / 0</span>
                   <button type="button" class="source-link" onclick="setVisibleSourceProjects('subscription', 'select')">全选<span hidden>匹配项</span></button>
                   <button type="button" class="source-link" onclick="setVisibleSourceProjects('subscription', 'invert')">反选<span hidden>匹配项</span></button>
+                  <button type="button" class="source-link" onclick="setVisibleSourceProjects('subscription', 'clear')">清空<span hidden>匹配项</span></button>
                 </div>
-                <p class="source-hint" id="subscriptionProjectHint"></p>
               </div>
             </div>
           </section>
@@ -1839,17 +1937,31 @@
     <div class="modal">
       <div class="modal-header" id="batchApplyModalTitle">批量应用订阅到项目</div>
       <div class="modal-body">
-        <div class="form-section-title">选择项目</div>
-        <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button type="button" class="btn btn-sm" onclick="selectAllBatchApplyProjects()">全选</button>
-          <button type="button" class="btn btn-sm" onclick="invertBatchApplyProjects()">反选</button>
-        </div>
-        <div class="checkbox-grid" id="batchApplyProjectCheckboxes" style="max-height:300px; overflow-y:auto; border:1px solid var(--border); padding:8px; border-radius:4px;">
-          <!-- Populated dynamically -->
-        </div>
-        <em style="font-size:11px;color:var(--text-muted); display:block; margin-top:8px;">仅列出已启动的项目；选中的项目将使用所有选中的订阅</em>
+        <section class="source-projects" aria-labelledby="batchApplyProjectsTitle">
+          <div class="source-project-heading project-heading-with-hint">
+            <div class="project-heading-meta">
+              <h3 id="batchApplyProjectsTitle">选择项目</h3>
+              <p class="source-hint" id="batchApplyProjectHint">仅列出已启动的项目。</p>
+            </div>
+            <input type="search" class="setting-input source-project-search" id="batchApplyProjectSearch" placeholder="搜索名称或 ID" aria-label="搜索项目名称或 ID" aria-controls="batchApplyProjectCheckboxes" />
+          </div>
+          <div class="source-project-picker">
+            <div class="source-project-list" id="batchApplyProjectList">
+              <div class="checkbox-grid" id="batchApplyProjectCheckboxes" onchange="updateSourceProjectCount('batchApply')"></div>
+              <p class="source-hint source-project-empty" id="batchApplyProjectEmpty" role="status" hidden></p>
+            </div>
+            <div class="source-project-footer">
+              <div class="source-project-actions" id="batchApplyProjectActions">
+                <span class="source-project-count" id="batchApplyProjectCount" aria-live="polite">已选 0 / 0</span>
+                <button type="button" class="source-link" onclick="setVisibleSourceProjects('batchApply', 'select')">全选<span hidden>匹配项</span></button>
+                <button type="button" class="source-link" onclick="setVisibleSourceProjects('batchApply', 'invert')">反选<span hidden>匹配项</span></button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
       <div class="modal-footer">
+        <span class="selection-count" aria-live="polite">已选订阅 <strong id="batchApplySubscriptionCount">0</strong></span>
         <button type="button" class="btn" onclick="document.getElementById('batchApplyModalOverlay').classList.remove('show')">取消</button>
         <button type="button" class="btn btn-primary" onclick="submitBatchApply()">应用</button>
       </div>
@@ -1879,6 +1991,7 @@
         </div>
       </div>
       <div class="modal-footer">
+        <span class="selection-count" aria-live="polite">已选节点 <strong id="blacklistSelectedCount">0</strong></span>
         <button type="button" class="btn" onclick="closeBlacklistModal()">取消</button>
         <button type="button" class="btn btn-danger" id="blacklistSubmitBtn" onclick="submitBlacklist()">确定拉黑</button>
       </div>
@@ -2069,6 +2182,7 @@
         <div class="project-delete-notice" id="deleteProjectNotice"></div>
       </div>
       <div class="modal-footer">
+        <span class="selection-count" aria-live="polite">已选项目 <strong id="deleteProjectSelectedCount">0</strong></span>
         <button type="button" class="btn" onclick="closeProjectDeleteModal()">取消</button>
         <button type="button" class="btn btn-danger" id="confirmProjectDeleteBtn" onclick="confirmDeleteProject()">仅移除项目</button>
       </div>
@@ -2218,7 +2332,7 @@
     let activeProbeController = null;
     let activeProbeCancelPath = '';
     let currentRegionFilter = 'all';
-    // 'all' | '__non_subscription__' | <订阅显示名>。与节点定义列表的订阅筛选保持一致。
+    // 'all' | '__non_subscription__' | <订阅显示名>。与节点状态列表的订阅筛选保持一致。
     let currentNodeSourceFilter = 'all';
     let isEditMode = false;
     // 编辑节点时从服务端读取的当前可用项目；editingNodeShared 表示节点属于共享目录，
@@ -2236,6 +2350,7 @@
     let stickyEnabled = false;
     let entryExitPortsByTag = new Map();
     let _savedCoreSnapshot = '';
+    let _failedCoreSnapshot = null;
     // Cached pool.blacklist_duration from /api/settings (e.g. "1h", "30m0s"). null = not loaded yet.
     let cachedBlacklistDuration = null;
 
@@ -2433,6 +2548,14 @@
       trafficChartInst && trafficChartInst.resize();
       trafficCalendarChartInst && trafficCalendarChartInst.resize();
     });
+
+    // 标题统计换行或页面切换都会改变日历可用空间。
+    const trafficCalendarResizeObserver = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.contentRect.width > 0 && entry.contentRect.height > 0)) {
+        trafficCalendarChartInst && trafficCalendarChartInst.resize();
+      }
+    });
+    trafficCalendarResizeObserver.observe(document.getElementById('trafficCalendarChart'));
 
     function showToast(msg, type='success') {
       const c = document.getElementById('toastContainer');
@@ -2675,6 +2798,174 @@
       }
     }
 
+    // Filtering only changes visibility; the underlying selection remains authoritative.
+    function enhanceProjectSearch(input) {
+      if (!input || input.closest('.project-search-field')) return;
+      const field = document.createElement('div');
+      field.className = 'project-search-field';
+      input.before(field);
+      field.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+      field.append(input);
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'project-search-clear';
+      clear.setAttribute('aria-label', '清空搜索');
+      clear.title = '清空搜索';
+      clear.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+      field.append(clear);
+      const reset = () => {
+        input.value = '';
+        input.focus();
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      };
+      clear.addEventListener('click', reset);
+      input.addEventListener('input', () => syncProjectSearch(input));
+      input.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter') event.preventDefault();
+        if (event.key === 'Escape' && input.value) {
+          event.preventDefault();
+          event.stopPropagation();
+          reset();
+        }
+      });
+      syncProjectSearch(input);
+    }
+
+    function syncProjectSearch(input) {
+      const clear = input?.closest('.project-search-field')?.querySelector('.project-search-clear');
+      if (clear) clear.hidden = !input.value;
+    }
+
+    function matchesProjectSearch(text, query) {
+      const searchable = String(text || '').toLowerCase();
+      return query.trim().toLowerCase().split(/\s+/).every(word => searchable.includes(word));
+    }
+
+    function filterProjectRows(search, grid, empty) {
+      let matches = 0;
+      for (const row of grid.children) {
+        row.hidden = !matchesProjectSearch(row.dataset.search || row.textContent, search.value);
+        if (!row.hidden) matches++;
+      }
+      if (empty) {
+        empty.hidden = matches > 0;
+        empty.textContent = grid.childElementCount ? '没有匹配的项目，试试其他关键词' : '暂无可选项目';
+      }
+      syncProjectSearch(search);
+      return matches;
+    }
+
+    function syncSearchableProjectSelect(select) {
+      let widget = select.parentElement.querySelector('.project-select-widget');
+      if (!widget) {
+        widget = document.createElement('div');
+        widget.className = 'project-select-widget';
+        widget.innerHTML = '<button type="button" class="project-select-trigger" aria-haspopup="dialog" aria-expanded="false"><span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="project-select-popup" role="dialog" hidden><div class="source-project-heading"><strong>选择项目</strong><input type="search" placeholder="搜索名称或 ID" aria-label="搜索项目名称或 ID"/></div><div class="project-select-results"></div><p class="project-select-empty" role="status" hidden>没有匹配的项目，试试其他关键词</p></div>';
+        select.after(widget);
+        select.hidden = true;
+        const trigger = widget.querySelector('.project-select-trigger');
+        const popup = widget.querySelector('.project-select-popup');
+        const search = popup.querySelector('input');
+        const results = widget.querySelector('.project-select-results');
+        const label = select.getAttribute('aria-label') || '选择导出项目';
+        trigger.setAttribute('aria-label', label);
+        popup.setAttribute('aria-label', label);
+        popup.id = select.id + 'Popup';
+        trigger.id = select.id + 'Trigger';
+        trigger.setAttribute('aria-controls', popup.id);
+        results.id = select.id + 'Results';
+        search.id = select.id + 'Search';
+        search.setAttribute('aria-controls', results.id);
+        for (const labelElement of Array.from(select.labels || [])) labelElement.htmlFor = trigger.id;
+        enhanceProjectSearch(search);
+        const close = (restoreFocus = false) => {
+          popup.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+          if (restoreFocus) trigger.focus();
+        };
+        const open = () => {
+          document.querySelectorAll('.project-select-trigger[aria-expanded="true"]').forEach(other => {
+            if (other !== trigger) other.click();
+          });
+          search.value = '';
+          widget.refreshOptions();
+          popup.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+          search.focus();
+        };
+        widget.refreshOptions = () => {
+          results.replaceChildren();
+          for (const option of select.options) {
+            if (option.disabled || !matchesProjectSearch(option.text + '\n' + option.value, search.value)) continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'project-select-option';
+            button.setAttribute('aria-pressed', String(option.selected));
+            const name = document.createElement('span');
+            name.textContent = option.text;
+            button.append(name);
+            if (option.selected) {
+              const check = document.createElement('span');
+              check.textContent = '✓';
+              check.setAttribute('aria-hidden', 'true');
+              button.append(check);
+            }
+            button.addEventListener('click', () => {
+              // The project may have stopped while this menu was open.
+              if (!Array.from(select.options).some(current => current.value === option.value && !current.disabled)) {
+                search.focus();
+                widget.refreshOptions();
+                return;
+              }
+              select.value = option.value;
+              trigger.querySelector('span').textContent = option.text;
+              close(true);
+              select.dispatchEvent(new Event('change', {bubbles: true}));
+            });
+            results.append(button);
+          }
+          widget.querySelector('.project-select-empty').hidden = results.childElementCount > 0;
+          syncProjectSearch(search);
+        };
+        trigger.addEventListener('click', () => popup.hidden ? open() : close());
+        trigger.addEventListener('keydown', event => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(); }
+        });
+        search.addEventListener('input', widget.refreshOptions);
+        widget.addEventListener('keydown', event => {
+          if (event.isComposing || event.keyCode === 229 || popup.hidden) return;
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
+          const buttons = Array.from(results.querySelectorAll('button'));
+          const index = buttons.indexOf(document.activeElement);
+          if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
+            event.preventDefault();
+            const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : buttons.length - 1)
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+            buttons[next].focus();
+          } else if (event.key === 'Enter' && event.target === search && buttons.length) {
+            event.preventDefault();
+            buttons[0].click();
+          }
+        });
+        widget.addEventListener('focusout', event => {
+          if (!widget.contains(event.relatedTarget)) close();
+        });
+        document.addEventListener('pointerdown', event => {
+          if (!widget.contains(event.target)) close();
+        });
+      }
+      const trigger = widget.querySelector('.project-select-trigger');
+      const label = select.selectedOptions[0]?.text || '选择项目';
+      trigger.querySelector('span').textContent = label;
+      trigger.title = label;
+      // An open search must survive periodic project-list refreshes.
+      if (widget.querySelector('.project-select-popup').hidden) widget.refreshOptions();
+      else if (!widget.querySelector('.project-select-results').contains(document.activeElement)) widget.refreshOptions();
+    }
+
     function renderProjectSelector() {
       const select = document.getElementById('projectSelect');
       select.replaceChildren();
@@ -2687,6 +2978,7 @@
       });
       select.value = runningProjects.some(project => project.id === currentProjectID) ? currentProjectID : '';
       select.disabled = runningProjects.length === 0;
+      syncSearchableProjectSelect(select);
       syncRuntimeControls();
     }
 
@@ -2704,10 +2996,13 @@
 
     function filteredProjectsForManagement() {
       const query = (document.getElementById('projectSearchInput')?.value || '').trim().toLowerCase();
-      return query
-        ? projectsCache.filter(project => [project.id, project.name]
-          .some(value => String(value || '').toLowerCase().includes(query)))
-        : projectsCache;
+      const status = document.getElementById('projectStatusFilter')?.value || 'all';
+      return projectsCache.filter(project => {
+        const visibleStatus = project.status === 'running' && projectCooldownView(project).active
+          ? 'cooldown' : (project.status || 'stopped');
+        return (status === 'all' || visibleStatus === status)
+          && (!query || matchesProjectSearch(project.name + '\n' + project.id, query));
+      });
     }
 
     function renderProjectManagement() {
@@ -2718,19 +3013,14 @@
       if (!tbody || !empty || !detail || !editButton) return;
 
       const query = (document.getElementById('projectSearchInput')?.value || '').trim().toLowerCase();
+      const filtering = Boolean(query) || (document.getElementById('projectStatusFilter')?.value || 'all') !== 'all';
       const filteredProjects = filteredProjectsForManagement();
       const paging = paginateTableItems('projects', filteredProjects);
       const visibleProjects = paging.items;
       selectedProjectIDs.forEach(projectID => {
         if (!projectsCache.some(project => project.id === projectID)) selectedProjectIDs.delete(projectID);
       });
-      const totalBadge = document.getElementById('projectTotalBadge');
-      if (totalBadge) {
-        totalBadge.textContent = query
-          ? `显示 ${filteredProjects.length} / ${projectsCache.length} 个项目`
-          : `${projectsCache.length} 个项目`;
-      }
-      empty.textContent = query ? '没有匹配的项目' : '暂无项目';
+      empty.textContent = filtering ? '没有匹配的项目' : '暂无项目';
       empty.style.display = filteredProjects.length ? 'none' : 'block';
       tbody.innerHTML = visibleProjects.map(project => {
         const statusView = projectStatusView(project.status);
@@ -2833,8 +3123,12 @@
       const deleteButton = document.getElementById('projectBatchDeleteBtn');
       if (deleteButton) {
         deleteButton.disabled = selectedProjectIDs.size === 0;
-        const label = document.getElementById('projectBatchDeleteLabel');
-        if (label) label.textContent = selectedProjectIDs.size > 0 ? `批量删除（${selectedProjectIDs.size}）` : '批量删除';
+      }
+      const countElement = document.getElementById('projectSelectedCount');
+      if (countElement) countElement.textContent = selectedProjectIDs.size;
+      const label = document.getElementById('projectBatchDeleteLabel');
+      if (label) {
+        label.textContent = '批量删除';
       }
     }
 
@@ -2879,7 +3173,7 @@
         body: JSON.stringify({settings})
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || '保存项目配置失败');
+      if (!response.ok || data.error) throw new Error(data.error || '保存项目配置失败');
       const index = projectsCache.findIndex(item => item.id === projectID);
       if (index >= 0) projectsCache[index] = data;
       renderProjectSelector();
@@ -2913,112 +3207,49 @@
           <td><input class="setting-input schedule-duration" id="probeInterval-${inputID}" type="text" value="${escapeHtml(probe.interval)}" placeholder="3h" /></td>
           <td><input class="setting-input schedule-duration" id="probeTimeout-${inputID}" type="text" value="${escapeHtml(probe.timeout)}" placeholder="110s" /></td>
           <td><input class="setting-input schedule-number" id="probeConcurrency-${inputID}" type="number" min="1" max="1024" value="${Number(probe.concurrency) || 32}" /></td>
-          <td class="schedule-action"><button class="btn btn-sm btn-primary" type="button" onclick="saveProjectProbeSettings('${projectID}', this)">保存</button></td>
+          <td class="schedule-action"><button class="btn btn-sm config-save-button probe-save-button" type="button" data-save-state="saved" title="配置已保存" onclick="saveProjectProbeSettings('${projectID}', this)">保存</button></td>
         </tr>`;
       }).join('');
     }
 
+    function setConfigSaveButtonState(button, state) {
+      if (!button) return;
+      button.dataset.saveState = state;
+      button.title = state === 'error' ? '应用失败，请重试'
+        : state === 'dirty' ? '有未保存的修改' : '配置已保存';
+    }
+
+    function updateProjectProbeSaveState(row) {
+      const button = row?.querySelector('.probe-save-button');
+      if (!button) return;
+      const changed = Array.from(row.querySelectorAll('input:not([type=search])')).some(input => input.value !== input.defaultValue);
+      setConfigSaveButtonState(button, changed ? 'dirty' : 'saved');
+    }
+
     async function saveProjectProbeSettings(projectID, button) {
+      if (button.disabled) return;
       const probe = {
         target: document.getElementById(`probeTarget-${projectID}`).value.trim(),
         interval: document.getElementById(`probeInterval-${projectID}`).value.trim(),
         timeout: document.getElementById(`probeTimeout-${projectID}`).value.trim(),
         concurrency: Number(document.getElementById(`probeConcurrency-${projectID}`).value)
       };
+      // 保存过程中锁定本行，避免响应返回时覆盖刚输入的新修改。
+      const inputs = Array.from(button.closest('tr').querySelectorAll('input'));
+      const disabledStates = inputs.map(input => input.disabled);
+      inputs.forEach(input => { input.disabled = true; });
       button.disabled = true;
+      setConfigSaveButtonState(button, 'dirty');
       try {
         await updateProjectRuntimeSection(projectID, 'probe', probe);
         renderProjectProbeSettings();
         showToast('探测配置已保存');
       } catch (error) {
-        showToast(error.message, 'error');
-        try {
-          await loadProjects();
-          renderProjectProbeSettings();
-        } catch (reloadError) {}
-      } finally {
-        button.disabled = false;
-      }
-    }
-
-    function renderProjectSubscriptionSettings() {
-      const tbody = document.getElementById('projectSubscriptionSettingsTableBody');
-      if (!tbody) return;
-      const panel = document.getElementById('projectSubscriptionSettingsPanel');
-      if (panel) panel.style.display = currentProject() ? 'block' : 'none';
-      const projects = currentProject() ? [currentProject()] : [];
-      tbody.innerHTML = projects.map(project => {
-        const subscription = projectScheduleSettings(project).subscription_refresh;
-        const projectID = escapeAttrJs(project.id);
-        const inputID = escapeHtml(project.id);
-        const busy = project.status === 'starting' || project.status === 'stopping';
-        return `<tr>
-          <td class="project-schedule-name">${escapeHtml(project.name)}</td>
-          <td><div class="checkbox-row schedule-toggle"><input id="subscriptionEnabled-${inputID}" type="checkbox" ${subscription.enabled ? 'checked' : ''} /><label for="subscriptionEnabled-${inputID}">自动更新</label></div></td>
-          <td><input class="setting-input schedule-duration" id="subscriptionInterval-${inputID}" type="text" value="${escapeHtml(subscription.interval)}" placeholder="24h" /></td>
-          <td class="schedule-action">
-            <div class="project-row-actions">
-              <button class="btn btn-sm btn-primary" type="button" onclick="saveProjectSubscriptionSettings('${projectID}', this)">保存</button>
-              <button class="btn btn-sm" type="button" ${project.status === 'running' && !busy ? '' : 'disabled'} onclick="refreshProjectSubscriptions('${projectID}', this)">立即更新</button>
-            </div>
-          </td>
-        </tr>`;
-      }).join('');
-    }
-
-    async function saveProjectSubscriptionSettings(projectID, button) {
-      const project = projectsCache.find(item => item.id === projectID);
-      if (!project) return;
-      const subscription = {
-        enabled: document.getElementById(`subscriptionEnabled-${projectID}`).checked,
-        interval: document.getElementById(`subscriptionInterval-${projectID}`).value.trim()
-      };
-      button.disabled = true;
-      try {
-        let updated;
-        if (project.status === 'running') {
-          const response = await nativeFetch(`/api/projects/${encodeURIComponent(projectID)}/subscriptions/settings`, {
-            method: 'PUT',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify(subscription)
-          });
-          const data = await response.json();
-          if (!response.ok || data.error) throw new Error(data.error || '保存失败');
-          await loadProjects();
-          updated = projectsCache.find(item => item.id === projectID);
-        } else {
-          updated = await updateProjectRuntimeSection(projectID, 'subscription_refresh', subscription);
-        }
-        renderProjectSubscriptionSettings();
-        if (projectID === currentProjectID && updated && updated.status === 'running') await loadCurrentProjectSubscriptions();
-        showToast('订阅更新配置已保存');
-      } catch (error) {
-        showToast(error.message, 'error');
-        try {
-          await loadProjects();
-          renderProjectSubscriptionSettings();
-        } catch (reloadError) {}
-      } finally {
-        button.disabled = false;
-      }
-    }
-
-    async function refreshProjectSubscriptions(projectID, button) {
-      const project = projectsCache.find(item => item.id === projectID);
-      if (!project) return;
-      button.disabled = true;
-      showFullscreenLoading('更新订阅中...', `正在更新 ${project.name}`);
-      try {
-        const response = await nativeFetch(`/api/projects/${encodeURIComponent(projectID)}/subscriptions/refresh`, {method:'POST'});
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '更新失败');
-        if (projectID === currentProjectID) applyCurrentSubscriptionPayload(data);
-        showToast('订阅更新完成');
-      } catch (error) {
+        setConfigSaveButtonState(button, 'error');
         showToast(error.message, 'error');
       } finally {
+        inputs.forEach((input, index) => { input.disabled = disabledStates[index]; });
         button.disabled = false;
-        hideFullscreenLoading();
       }
     }
 
@@ -3059,12 +3290,7 @@
 	  stopLogPolling();
 	  document.getElementById('subscriptionWarning').style.display = 'none';
 	  document.getElementById('subscriptionStatus').textContent = '[Sub: -]';
-	  document.getElementById('subscriptionTotalCount').textContent = '0';
-	  document.getElementById('subscriptionActiveNodes').textContent = '0';
-	  document.getElementById('subscriptionNextRefresh').textContent = '-';
-	  document.getElementById('currentSubscriptionProjectName').textContent = currentProject()?.name || '全局';
 	  renderProjectProbeSettings();
-	  renderProjectSubscriptionSettings();
 	  syncConfigNodeFilterOptions();
 	  renderConfigNodes();
 	  renderSubscriptions();
@@ -3082,6 +3308,7 @@
       document.getElementById('consoleLogs').value = '';
 	  window._debugNodes = [];
 	  _savedCoreSnapshot = '';
+      _failedCoreSnapshot = null;
 	  document.querySelector('#settingsTab form')?.reset();
       updateSettingsChangeStatus();
       regionMapChartInst && regionMapChartInst.clear();
@@ -3526,9 +3753,8 @@
         ? `将永久删除${batch ? `选中的 ${count} 个项目` : '项目'}配置、缓存、状态数据库和端口映射，无法恢复；节点和订阅不受影响。`
         : `本地${batch ? `选中的 ${count} 个项目` : '项目'}目录会保留，可用于检查或恢复；节点和订阅不受影响。再次创建同 ID 项目前需先处理原目录。`;
       notice.classList.toggle('danger', deleteData);
-      button.textContent = deleteData
-        ? (batch ? `删除 ${count} 个项目及本地文件` : '删除项目及本地文件')
-        : (batch ? `仅移除 ${count} 个项目` : '仅移除项目');
+      document.getElementById('deleteProjectSelectedCount').textContent = count;
+      button.textContent = deleteData ? '删除项目及本地文件' : '仅移除项目';
     }
 
     async function confirmDeleteProject() {
@@ -4179,7 +4405,7 @@
         calendar: {
           range: month,
           orient: 'vertical',
-          top: window.innerWidth <= 760 ? 132 : 80,
+          top: 24,
           bottom: 48,
           left: compact ? 16 : 48,
           right: compact ? 16 : 48,
@@ -4509,7 +4735,7 @@
     }
 
     // 订阅来源筛选：订阅节点按订阅显示名分组，其余节点（inline / nodes_file）统一归入
-    // “非订阅节点”。与节点定义列表的订阅筛选保持同一套语义。
+    // “非订阅节点”。与节点状态列表的订阅筛选保持同一套语义。
     function nodeSourceKey(n) {
       if (String(n.source || '') === 'subscription') {
         return String(n.subscription_name || '未知订阅').trim() || '未知订阅';
@@ -4971,11 +5197,12 @@
 
       const title = document.getElementById('blacklistModalTitle');
       const desc = document.getElementById('blacklistModalDesc');
+      document.getElementById('blacklistSelectedCount').textContent = list.length;
       if (list.length === 1) {
         title.textContent = '拉黑节点';
         desc.textContent = '即将拉黑节点：' + list[0];
       } else {
-        title.textContent = `批量拉黑 ${list.length} 个节点`;
+        title.textContent = '批量拉黑节点';
         desc.textContent = `即将拉黑选中的 ${list.length} 个节点。`;
       }
 
@@ -5268,6 +5495,7 @@
       });
       select.innerHTML = options.join('');
       if (previous && projects.some(project => project.id === previous)) select.value = previous;
+      syncSearchableProjectSelect(select);
       updateBackupExportHint();
     }
 
@@ -5476,32 +5704,7 @@
       subscriptionsCache = globalView ? (data.global_items || data.items || []) : (data.items || []);
       pruneSelectedSubscriptionURLs();
       updateDashboardSubscriptionCount(subscriptionsCache, globalView);
-      document.getElementById('subscriptionTotalCount').textContent = subscriptionsCache.length;
-      // Aggregate valid/total across all subscriptions. Before any probing
-      // (probed_node_count == 0 everywhere) show only the total.
-      let total = 0, valid = 0, probed = 0;
-      for (const item of subscriptionsCache) {
-        total += Number(item.node_count) || 0;
-        valid += Number(item.valid_node_count) || 0;
-        probed += Number(item.probed_node_count) || 0;
-      }
-      document.getElementById('subscriptionActiveNodes').textContent = probed > 0 ? `${valid} / ${total}` : String(total);
-      document.getElementById('subscriptionNextRefresh').textContent = globalView ? '-' : (data.enabled ? formatDateTime(data.next_refresh) : '-');
-      updateSubscriptionFetchStats(data, globalView);
       renderSubscriptions();
-    }
-
-    // updateSubscriptionFetchStats shows how the latest refresh obtained each
-    // subscription: direct, through a proxy fallback, or not at all.
-    function updateSubscriptionFetchStats(data, globalView) {
-      const el = document.getElementById('subscriptionFetchStats');
-      if (!el) return;
-      const direct = Number(data.last_fetch_direct) || 0;
-      const viaProxy = Number(data.last_fetch_proxy) || 0;
-      const failed = Number(data.last_fetch_failed) || 0;
-      if (globalView || direct + viaProxy + failed === 0) { el.textContent = '-'; return; }
-      el.textContent = `直连 ${direct} · 代理 ${viaProxy} · 失败 ${failed}`;
-      el.title = '最近一次更新中，各订阅分别通过直连 / 代理回退 / 失败获得结果的数量';
     }
 
     function subscriptionFetchChannelLabel(channel) {
@@ -5515,11 +5718,6 @@
       subscriptionLoadToken++;
       subscriptionsCache = [];
       selectedSubscriptionURLs.clear();
-      document.getElementById('subscriptionTotalCount').textContent = '0';
-      document.getElementById('subscriptionActiveNodes').textContent = '0';
-      document.getElementById('subscriptionNextRefresh').textContent = '-';
-      const statsEl = document.getElementById('subscriptionFetchStats');
-      if (statsEl) statsEl.textContent = '-';
       renderSubscriptions();
     }
 
@@ -5536,13 +5734,11 @@
     async function loadSubscriptionsPage() {
       try {
         await loadProjects();
-        renderProjectSubscriptionSettings();
         const project = currentProject();
         const refreshAllButton = document.getElementById('subscriptionRefreshAllBtn');
         refreshAllButton.disabled = Boolean(project && project.status !== 'running');
         refreshAllButton.style.display = '';
         refreshAllButton.title = project ? '' : '手动更新全部全局订阅';
-        document.getElementById('currentSubscriptionProjectName').textContent = project ? project.name : '全局';
         if (!project && isSharedCatalogMode()) {
           await loadCurrentProjectSubscriptions();
           return;
@@ -5604,7 +5800,6 @@
       const visibleItems = paging.items;
       empty.textContent = subscriptionsCache.length ? '没有匹配的订阅' : '暂无订阅';
       empty.style.display = filteredItems.length ? 'none' : 'block';
-      document.getElementById('subscriptionVisibleCount').textContent = filteredItems.length;
       tbody.innerHTML = visibleItems.map(item => {
         // A close owned by the shared catalog is inherited by every project, so
         // the project view can only explain it — not undo it.
@@ -5620,7 +5815,7 @@
         // The toggle follows the current view: the global view closes the
         // subscription for every project, a project view only for itself.
         const toggleLabel = `${globalView ? '全局' : ''}${item.enabled ? '关闭' : '开启'}`;
-		const deleteLabel = globalView ? '删除' : '移出项目';
+		const deleteLabel = globalView ? '删除' : '移出';
         const traffic = item.total_bytes > 0
           ? `${formatBytes(item.used_bytes)} / ${formatBytes(item.total_bytes)}`
           : (item.used_bytes > 0 ? `${formatBytes(item.used_bytes)} / 不限` : '-');
@@ -5634,6 +5829,9 @@
         const channelBadge = channelLabel
           ? `<span class="badge badge-neutral" style="margin-left:6px;" title="最近一次成功更新使用的通道">${channelLabel}</span>`
           : '';
+        const nextRefreshHint = item.auto_update
+          ? '更新间隔：' + subscriptionUpdateInterval(item.refresh_interval) + (subscriptionSortTime(item.next_refresh) ? '' : '（已暂停）')
+          : '未开启自动更新';
         const checked = selectedSubscriptionURLs.has(String(item.url)) ? ' checked' : '';
         return `<tr>
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
@@ -5645,6 +5843,7 @@
           <td class="subscription-traffic">${renderTrafficUsage(item.usage, true)}</td>
           <td class="tt-mono">${item.expires_at > 0 ? formatDateTime(item.expires_at) : '-'}</td>
           <td class="tt-mono">${formatDateTime(item.last_refresh)}</td>
+          <td class="tt-mono" title="${escapeHtml(nextRefreshHint)}">${item.auto_update ? formatDateTime(item.next_refresh) : '-'}</td>
           <td>
             <div class="subscription-actions">
               <button class="btn btn-sm" onclick="showSubscriptionModal('${escapeAttrJs(item.url)}')">${modifyLabel}</button>
@@ -5667,31 +5866,34 @@
       return Number.isNaN(milliseconds) ? 0 : milliseconds;
     }
 
+    function subscriptionUpdateInterval(value) {
+      return String(value || '24h').replace(/h0m0s$/, 'h').replace(/m0s$/, 'm');
+    }
+
     async function showSubscriptionModal(rawURL='') {
       if (!projectScopeInitialized) {
         try { await loadProjects(); }
         catch (error) { showToast(error.message, 'error'); return; }
       }
       const isEdit = !!rawURL;
-      const globalView = !currentProjectID;
 
       document.getElementById('subscriptionModalTitle').textContent = isEdit ? '编辑订阅' : '添加订阅';
       document.getElementById('subscriptionSubmitBtn').textContent = isEdit ? '保存修改' : '添加订阅';
-      document.getElementById('subscriptionScopeHint').textContent = isEdit ? '修改地址会影响所有关联项目。'
-        : globalView ? '地址将保存在全局订阅目录。' : `保存到全局目录，并加入「${currentProject()?.name || currentProjectID}」。`;
+      document.getElementById('subscriptionScopeHint').textContent = isEdit ? '修改地址或更新设置会同步到所有关联项目。'
+        : '地址将保存在全局订阅目录，并加入下方勾选的项目。';
       document.getElementById('subscriptionURL').value = rawURL;
       document.getElementById('subscriptionOriginalURL').value = rawURL;
+      const item = subscriptionsCache.find(item => item.url === rawURL);
+      document.getElementById('subscriptionAutoUpdate').checked = Boolean(item?.auto_update);
+      document.getElementById('subscriptionUpdateInterval').value = subscriptionUpdateInterval(item?.refresh_interval);
+      toggleSubscriptionUpdateInterval();
       mountUpstreamEditor(document.getElementById('subscriptionUpstreamHost'), 'subscriptionUpstreamEditor', {kind:'subscription', keys:rawURL ? [rawURL] : []});
 
       const section = document.getElementById('subscriptionProjectSection');
-      // 在全局视图下显示项目选择，或在编辑时显示
-      const showPicker = globalView || isEdit;
-      section.hidden = !showPicker;
-
-      if (showPicker) {
-        document.getElementById('subscriptionProjectSearch').value = '';
-        populateSubscriptionProjectCheckboxes(rawURL);
-      }
+      // 所有视图都允许选择其他项目；指定项目视图始终保留当前项目。
+      section.hidden = false;
+      document.getElementById('subscriptionProjectSearch').value = '';
+      populateSubscriptionProjectCheckboxes(rawURL);
 
       openSourceDialog('subscriptionModalOverlay', 'subscriptionURL');
     }
@@ -5734,8 +5936,8 @@
       // 已关联该订阅的项目（可能包含未启动、因而不在选择框里的项目）
       const used = new Set(projectIdsUsedBySubscription(rawURL));
       grid.innerHTML = projects.map(project => {
-        const checked = used.has(project.id) || (!rawURL && project.id === currentProjectID);
-        return sourceProjectOption(project, checked);
+        const current = project.id === currentProjectID;
+        return sourceProjectOption(project, current || used.has(project.id), '', current);
       }).join('');
       filterSourceProjects('subscription');
       updateSubscriptionProjectSummary();
@@ -5748,6 +5950,7 @@
       const selected = Array.from(
         document.querySelectorAll('#subscriptionProjectCheckboxes input[type="checkbox"]')
       ).filter(checkbox => checkbox.checked).map(checkbox => checkbox.value);
+      if (currentProjectID && !selected.includes(currentProjectID)) selected.push(currentProjectID);
       const selectable = new Set(selectableProjects().map(project => project.id));
       projectIdsUsedBySubscription(rawURL)
         .filter(projectId => !selectable.has(projectId))
@@ -5758,6 +5961,12 @@
     function updateSubscriptionProjectSummary() {
       const total = updateSourceProjectCount('subscription');
       document.getElementById('subscriptionProjectHint').textContent = total ? '仅列出已启动的项目。' : projectPickerEmptyHint();
+    }
+
+    function toggleSubscriptionUpdateInterval() {
+      const enabled = document.getElementById('subscriptionAutoUpdate').checked;
+      document.getElementById('subscriptionUpdateIntervalGroup').hidden = !enabled;
+      document.getElementById('subscriptionUpdateInterval').disabled = !enabled;
     }
 
     async function handleSubscriptionSubmit(event) {
@@ -5777,14 +5986,16 @@
         originalURL ? '修改订阅中...' : '添加订阅中...',
         project ? '正在更新项目节点池' : '正在保存全局订阅定义'
       );
-      // Subscription URLs are global resources. Adding from a project view is
-      // project-scoped so the new URL is joined to that project; editing an
-      // existing URL must remain global or the shared catalog can be rewritten
-      // using only the current project's effective subset.
+      // Subscription URLs and the explicitly selected project membership belong
+      // to the shared catalog, even when the dialog opens from a project view.
+      const previous = subscriptionsCache.find(item => item.url === originalURL);
+      const autoUpdate = document.getElementById('subscriptionAutoUpdate').checked;
       const payload = {
         url,
         original_url: originalURL,
-        scope: originalURL ? 'global' : (currentProjectID ? 'project' : 'global')
+        auto_update: autoUpdate,
+        refresh_interval: autoUpdate ? (document.getElementById('subscriptionUpdateInterval').value.trim() || '24h') : subscriptionUpdateInterval(previous?.refresh_interval),
+        scope: 'global'
       };
 
       if (upstreamDraft) payload.upstream = upstreamDraft;
@@ -5796,7 +6007,8 @@
 
       try {
         const sameMembership = !payload.projects || sameProjectSelection(payload.projects, projectIdsUsedBySubscription(originalURL));
-        if (originalURL === url && sameMembership) {
+        const sameSchedule = previous && Boolean(previous.auto_update) === payload.auto_update && subscriptionUpdateInterval(previous.refresh_interval) === payload.refresh_interval;
+        if (originalURL === url && sameMembership && sameSchedule) {
           if (upstreamDraft) await saveEditedUpstream({...upstreamDraft, kind:'subscription', subscription_url:url});
           closeSourceDialog('subscriptionModalOverlay');
           if (upstreamDraft) {
@@ -5805,7 +6017,11 @@
           }
           return;
         }
-        const response = await fetch(globalScopePath('/api/subscriptions'), {
+        // Creating through the catalog also keeps upstream project selection
+        // independent of the project view that opened this dialog.
+        const send = originalURL ? fetch : nativeFetch;
+        const endpoint = originalURL ? globalScopePath('/api/subscriptions') : '/api/subscriptions?scope=global';
+        const response = await send(endpoint, {
           method: originalURL ? 'PUT' : 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify(payload)
@@ -5814,13 +6030,14 @@
         if (!response.ok || data.error) throw new Error(data.error || '保存失败');
         closeSourceDialog('subscriptionModalOverlay');
         if (data.refresh_error) showToast(data.refresh_error, 'error');
-        else if (!originalURL && !currentProjectID) showToast('订阅已保存，在「订阅配置」中点击“更新”即可载入节点');
+        else if (!originalURL) showToast('订阅已保存，在「订阅配置」中点击“更新”即可载入节点');
         else showToast('订阅已保存');
         // The mutation response already contains the authoritative subscription
         // payload. Apply it immediately so the table reflects a newly added or
         // edited entry without waiting for a second request (which can briefly
         // race a project source reload).
-        if (data && (Array.isArray(data.items) || Array.isArray(data.global_items))) {
+        // A catalog response must not populate a project view with other projects' subscriptions.
+        if ((originalURL || !currentProjectID) && data && (Array.isArray(data.items) || Array.isArray(data.global_items))) {
           applyCurrentSubscriptionPayload(data);
         }
         if (document.getElementById('manageTab').classList.contains('active')) await loadConfigNodes();
@@ -5833,20 +6050,20 @@
       }
     }
 
-    async function deleteSubscription(rawURL) {
+    async function deleteSubscription(rawURL, {confirmAction = true, reload = true, skipUnchanged = false} = {}) {
       const deleteGlobal = !currentProjectID;
-      if (currentProjectID) {
-        if (!confirm('确定仅从当前项目移除该订阅及其节点？\n\n全局订阅及其他项目不会受影响。')) return;
-      } else if (!confirm('确定删除该全局订阅并移出其节点？')) {
-        return;
-      }
-      showFullscreenLoading('删除订阅中...', '正在更新节点池');
+      const action = deleteGlobal ? '删除' : '移出';
+      const message = deleteGlobal
+        ? '确定删除该全局订阅及所有项目中对应的节点？'
+        : '确定仅从当前项目移出该订阅及其节点？\n\n全局订阅及其他项目不会受影响。';
+      if (confirmAction && !confirm(message)) return 'canceled';
+      if (confirmAction) showFullscreenLoading(action + '订阅中...', '正在更新节点池');
       try {
-        const response = await fetch(globalScopePath('/api/subscriptions'), {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:rawURL, delete_global:deleteGlobal, scope:deleteGlobal ? 'global' : 'project'})});
+        const response = await fetch(globalScopePath('/api/subscriptions'), {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:rawURL, delete_global:deleteGlobal, scope:deleteGlobal ? 'global' : 'project', ...(skipUnchanged ? {skip_unchanged: true} : {})})});
         const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '删除失败');
-        if (data.refresh_error || data.reload_error) showToast(data.refresh_error || data.reload_error, 'error');
-        else showToast(data.message || (deleteGlobal ? '全局订阅已删除' : '订阅已从当前项目移除'));
+        if (!response.ok || data.error) throw new Error(data.error || action + '失败');
+        if (data.refresh_error || data.reload_error) throw new Error('配置已保存，但重载失败：' + (data.refresh_error || data.reload_error));
+        else if (confirmAction) showToast(deleteGlobal ? '全局订阅已删除' : '订阅已从当前项目移出');
         // Render the server response first; this removes the stale-row window
         // that users could see after deleting a subscription.
         if (data && (Array.isArray(data.items) || Array.isArray(data.global_items))) {
@@ -5859,69 +6076,81 @@
           pruneSelectedSubscriptionURLs();
           renderSubscriptions();
         }
-        await loadSubscriptionsPage();
-        await refresh();
+        if (reload) {
+          await loadSubscriptionsPage();
+          await refresh();
+        }
+        return data.skipped ? 'skipped' : 'success';
       } catch (error) {
+        if (!confirmAction) throw error;
         showToast(error.message, 'error');
+        return 'failed';
       } finally {
-        hideFullscreenLoading();
+        if (confirmAction) hideFullscreenLoading();
       }
     }
 
-    async function toggleSubscription(rawURL, enabled) {
-      // 开启已关闭的订阅前先看后端下发的闸门原因：流量用尽或到期都会让开启
-      // 必然失败，这里直接把原因说清楚，不再发起注定被拒绝的请求。
-      const targetItem = subscriptionsCache.find(entry => String(entry.url || '') === String(rawURL));
-      if (enabled) {
-        const reason = targetItem && targetItem.block_reason ? targetItem.block_reason : '';
-        if (reason) {
-          showToast(`开启失败：订阅已${reason}，无法开启，请先更新订阅`, 'error');
-          return;
+    async function toggleSubscription(rawURL, enabled, {confirmAction = true, reload = true, skipUnchanged = false} = {}) {
+      // Batch operations check fresh server state before deciding to skip.
+      if (enabled && !skipUnchanged) {
+        const item = subscriptionsCache.find(entry => String(entry.url || '') === String(rawURL));
+        if (item && item.block_reason) {
+          showToast('开启失败：订阅已' + item.block_reason + '，无法开启，请先更新订阅', 'error');
+          return 'failed';
         }
-        if (currentProjectID && targetItem && targetItem.global_disabled) {
+        if (currentProjectID && item && item.global_disabled) {
           showToast('开启失败：该订阅已在全局关闭，请先在全局视图开启', 'error');
-          return;
+          return 'failed';
         }
       }
-      // 项目视图下的开关只作用于当前项目；全局视图下的开关作用于所有项目。
       const scope = currentProjectID ? 'project' : 'global';
       const actionLabel = enabled ? '开启' : '关闭';
       const confirmText = scope === 'project'
-        ? `确定在本项目${actionLabel}该订阅？\n\n只影响当前项目，其他项目不受影响。`
-        : `确定在全局${actionLabel}该订阅？\n\n此操作会影响所有项目。`;
-      if (!confirm(confirmText)) return;
-      const loadingText = scope === 'project'
-        ? (enabled ? '正在恢复本项目缓存节点并启动探测' : '正在暂停本项目更新并屏蔽节点')
-        : (enabled ? '正在恢复缓存节点并启动探测' : '正在暂停更新并屏蔽节点');
-      showFullscreenLoading(`${actionLabel}订阅中...`, loadingText);
+        ? '确定在本项目' + actionLabel + '该订阅？\n\n只影响当前项目，其他项目不受影响。'
+        : '确定在全局' + actionLabel + '该订阅？\n\n此操作会影响所有项目。';
+      if (confirmAction && !confirm(confirmText)) return 'canceled';
+      if (confirmAction) showFullscreenLoading(actionLabel + '订阅中...', '正在更新订阅状态与节点池');
       try {
         const response = await fetch(globalScopePath('/api/subscriptions'), {
           method: 'PATCH',
           headers: {'Content-Type':'application/json'},
-          // 项目视图写项目自己的关闭列表，全局视图写共享目录的关闭列表。
-          body: JSON.stringify({url: rawURL, enabled, scope})
+          body: JSON.stringify({url: rawURL, enabled, scope, ...(skipUnchanged ? {skip_unchanged: true} : {})})
         });
         const data = await response.json();
         if (!response.ok || data.error) throw new Error(data.error || '操作失败');
-        showToast(scope === 'project'
-          ? `本项目订阅已${actionLabel}`
-          : `全局订阅已${actionLabel}`);
-        await loadSubscriptionsPage();
-        refresh();
+        if (data.shared_reload_error) throw new Error('状态已保存，但项目重载失败：' + data.shared_reload_error);
+        else if (confirmAction) showToast((scope === 'project' ? '本项目订阅已' : '全局订阅已') + actionLabel);
+        if (reload) {
+          await loadSubscriptionsPage();
+          await refresh();
+        }
+        return data.skipped ? 'skipped' : 'success';
       } catch (error) {
+        if (!confirmAction) throw error;
         showToast(error.message, 'error');
+        return 'failed';
       } finally {
-        hideFullscreenLoading();
+        if (confirmAction) hideFullscreenLoading();
       }
     }
 
     async function refreshManagedSubscription(rawURL) {
-      showFullscreenLoading(rawURL ? '更新订阅中...' : '更新全部订阅中...', currentProjectID ? '正在拉取订阅并重载节点池' : '正在手动拉取全局订阅');
+      const batch = Array.isArray(rawURL);
+      const body = batch ? {urls: rawURL} : {url: rawURL};
+      showFullscreenLoading(batch ? '更新所选订阅中...' : (rawURL ? '更新订阅中...' : '更新全部订阅中...'), '正在拉取订阅并同步关联项目');
       try {
-        const response = await fetch(globalScopePath('/api/subscriptions/refresh'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:rawURL})});
+        const response = await fetch(globalScopePath('/api/subscriptions/refresh'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
         const data = await response.json();
         if (!response.ok || data.error) throw new Error(data.error || '更新失败');
-        showToast('订阅更新完成');
+        const failed = Number(data.failed_count) || 0;
+        const succeeded = Number(data.success_count) || 0;
+        if (batch) {
+          for (const url of rawURL) selectedSubscriptionURLs.delete(url);
+          for (const url of data.failed_urls || []) selectedSubscriptionURLs.add(url);
+        }
+        applyCurrentSubscriptionPayload(data);
+        showToast('订阅更新完成：成功 ' + succeeded + ' 个，失败 ' + failed + ' 个', failed ? 'error' : 'success');
+        if (data.refresh_error) showToast(data.refresh_error, 'error');
         await loadSubscriptionsPage();
         refresh();
       } catch (error) {
@@ -6058,8 +6287,6 @@
             </td>
           </tr>
         `).join('');
-      document.getElementById('configNodeVisibleCount').textContent = filteredNodes.length;
-      document.getElementById('configNodeTotalCount').textContent = configNodes.length;
       empty.textContent = configNodes.length ? '没有匹配的节点' : '暂无节点';
       empty.style.display = filteredNodes.length ? 'none' : 'block';
       updateConfigNodeSelectionUI();
@@ -6159,8 +6386,11 @@
       const grid = document.getElementById(prefix + 'ProjectCheckboxes');
       const total = grid.querySelectorAll('input').length;
       const selected = grid.querySelectorAll('input:checked').length;
-      document.getElementById(prefix + 'ProjectCount').textContent = total ? `已选 ${selected} / ${total}` : '';
-      document.getElementById(prefix + 'ProjectActions').hidden = !total;
+      const query = document.getElementById(prefix + 'ProjectSearch').value.trim();
+      const matches = Array.from(grid.children).filter(row => !row.hidden).length;
+      document.getElementById(prefix + 'ProjectCount').textContent = `已选 ${selected} / ${total}${query ? ' · 匹配 ' + matches : ''}`;
+      const editable = grid.querySelector('label:not([hidden]) input:not(:disabled)');
+      document.getElementById(prefix + 'ProjectActions').querySelectorAll('button').forEach(button => { button.disabled = !editable; });
       return total;
     }
 
@@ -6206,7 +6436,7 @@
     }
 
     // 选择哪些项目可以使用该节点。全局视图默认不选（必须手动选），项目视图默认
-    // 选中当前项目；编辑节点时传入服务端返回的现有范围。
+    // 固定选中当前项目；编辑节点时保留服务端返回的其他项目范围。
     function renderNodeProjectPicker(selectedIDs) {
       const grid = document.getElementById('nodeProjectCheckboxes');
       if (!grid) return;
@@ -6214,18 +6444,18 @@
       const defaults = currentProjectID ? [currentProjectID] : [];
       const chosen = new Set((Array.isArray(selectedIDs) ? selectedIDs : defaults).map(value => String(value)));
       grid.innerHTML = projects.map(project => {
-        const suffix = project.id === currentProjectID ? '（当前项目）' : '';
-        return sourceProjectOption(project, chosen.has(String(project.id)), suffix);
+        const current = project.id === currentProjectID;
+        return sourceProjectOption(project, current || chosen.has(String(project.id)), '', current);
       }).join('');
       filterSourceProjects('node');
       updateNodeProjectSummary();
     }
 
-    function sourceProjectOption(project, checked, suffix = '') {
+    function sourceProjectOption(project, checked, suffix = '', disabled = false) {
       const name = project.name || project.id;
       const searchText = (name + '\n' + project.id).toLowerCase();
       return `<label class="checkbox-row" title="${escapeHtml(project.id)}" data-search="${escapeHtml(searchText)}">
-        <input type="checkbox" value="${escapeHtml(project.id)}" ${checked ? 'checked' : ''} />
+        <input type="checkbox" value="${escapeHtml(project.id)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         <span>${escapeHtml(name + suffix)}</span>
       </label>`;
     }
@@ -6234,35 +6464,22 @@
       const search = document.getElementById(prefix + 'ProjectSearch');
       const list = document.getElementById(prefix + 'ProjectList');
       const grid = document.getElementById(prefix + 'ProjectCheckboxes');
-      const query = search.value.trim().toLowerCase();
-      let matches = 0;
-      for (const row of grid.children) {
-        row.hidden = !row.dataset.search.includes(query);
-        if (!row.hidden) matches++;
-      }
+      const query = search.value.trim();
+      const matches = filterProjectRows(search, grid, document.getElementById(prefix + 'ProjectEmpty'));
       grid.hidden = !matches;
-      search.hidden = list.hidden = !grid.childElementCount;
       list.scrollTop = 0;
-      document.getElementById(prefix + 'ProjectEmpty').hidden = !query || matches > 0;
       for (const button of document.getElementById(prefix + 'ProjectActions').querySelectorAll('button')) {
         button.querySelector('span').hidden = !query;
         button.disabled = !matches;
       }
+      updateSourceProjectCount(prefix);
     }
 
-    for (const prefix of ['node', 'subscription']) {
+    enhanceProjectSearch(document.getElementById('projectSearchInput'));
+    for (const prefix of ['node', 'subscription', 'batchApply']) {
       const search = document.getElementById(prefix + 'ProjectSearch');
+      enhanceProjectSearch(search);
       search.addEventListener('input', () => filterSourceProjects(prefix));
-      search.addEventListener('keydown', event => {
-        if (event.isComposing || event.keyCode === 229) return;
-        if (event.key === 'Enter') {
-          event.preventDefault();
-        } else if (event.key === 'Escape' && search.value) {
-          event.preventDefault();
-          search.value = '';
-          filterSourceProjects(prefix);
-        }
-      });
     }
 
     // 选中数量与规则提示。全局视图没有默认项目，必须至少选一个；项目视图默认当前项目。
@@ -6270,18 +6487,23 @@
       const total = updateSourceProjectCount('node');
       document.getElementById('nodeProjectHint').textContent = !total ? '暂无项目，节点将保存在全局目录。'
         : isEditMode ? '取消勾选会从该项目移除节点。' : '至少选择一个项目。';
+      const upstream = upstreamEditors.get('nodeUpstreamEditor');
+      if (upstream && !upstream.keys.length) syncUpstreamEditor('nodeUpstreamEditor');
     }
 
     function selectedNodeProjectIDs() {
-      return Array.from(document.querySelectorAll('#nodeProjectCheckboxes input:checked'), checkbox => checkbox.value);
+      const selected = Array.from(document.querySelectorAll('#nodeProjectCheckboxes input:checked'), checkbox => checkbox.value);
+      if (currentProjectID && !selected.includes(currentProjectID)) selected.push(currentProjectID);
+      return selected;
     }
 
     function setVisibleSourceProjects(prefix, action) {
       const grid = document.getElementById(prefix + 'ProjectCheckboxes');
-      grid.querySelectorAll('label:not([hidden]) input').forEach(checkbox => {
+      grid.querySelectorAll('label:not([hidden]) input:not(:disabled)').forEach(checkbox => {
         checkbox.checked = action === 'invert' ? !checkbox.checked : action === 'select';
       });
-      updateSourceProjectCount(prefix);
+      if (prefix === 'node') updateNodeProjectSummary();
+      else updateSourceProjectCount(prefix);
     }
 
     async function showAddNodeModal() {
@@ -6658,7 +6880,7 @@
       const direction = document.getElementById('debugSuccessSort')?.value || 'desc';
       const filteredNodes = (window._debugNodes || [])
         .filter(n => !query
-          || [n.name, n.tag, n.port, n.region, n.country].some(value => String(value || '').toLowerCase().includes(query))
+          || String(n.name || '').toLowerCase().includes(query)
           || matchExitIP(n.ip, query))
         .slice()
         .sort((a, b) => compareNodeSuccess(a, b, direction));
@@ -6800,14 +7022,20 @@
 
     function updateSettingsChangeStatus() {
       const status = document.getElementById('settingsChangeStatus');
-      const dirty = _savedCoreSnapshot && _savedCoreSnapshot !== _buildCoreSnapshot();
-      const message = dirty ? '有未保存的更改' : '';
+      const snapshot = _buildCoreSnapshot();
+      const dirty = _savedCoreSnapshot && _savedCoreSnapshot !== snapshot;
+      if (_failedCoreSnapshot !== snapshot) _failedCoreSnapshot = null;
+      const failed = _failedCoreSnapshot !== null;
+      setConfigSaveButtonState(settingsSaveButton, failed ? 'error' : dirty ? 'dirty' : 'saved');
+      const message = failed ? '应用失败，请重试' : dirty ? '有未保存的更改' : '';
       if (status.textContent !== message) status.textContent = message;
     }
 
-    settingsPage.addEventListener('input', event => {
-      if (event.target.form === settingsForm) updateSettingsChangeStatus();
-    });
+    for (const eventName of ['input', 'change']) {
+      settingsPage.addEventListener(eventName, event => {
+        if (event.target.form === settingsForm && event.target.type !== 'search') updateSettingsChangeStatus();
+      });
+    }
     // The shared save button validates controls on both tabs. Reveal the first
     // invalid control before the browser focuses it and displays its message.
     settingsPage.addEventListener('invalid', event => {
@@ -6848,6 +7076,7 @@
         document.getElementById('settingUiRefreshInterval').value =
           parseGoDurationSeconds(uiCfg.refresh_interval, DEFAULT_DASHBOARD_REFRESH_MS / 1000);
         _savedCoreSnapshot = _buildCoreSnapshot();
+        _failedCoreSnapshot = null;
         updateSettingsChangeStatus();
       } catch (error) {
         showToast(error.message, 'error');
@@ -6949,8 +7178,12 @@
       const originalText = saveBtn.textContent;
       const currentCoreSnapshot = _buildCoreSnapshot();
       if (currentCoreSnapshot === _savedCoreSnapshot) {
+        _failedCoreSnapshot = null;
+        updateSettingsChangeStatus();
         showToast('配置未变更'); return;
       }
+      _failedCoreSnapshot = null;
+      setConfigSaveButtonState(saveBtn, 'dirty');
       saveBtn.disabled = true; saveBtn.textContent = '保存中…';
       const refreshSeconds = Number(document.getElementById('settingUiRefreshInterval').value) || 10;
       const payload = {
@@ -6980,11 +7213,13 @@
       try {
         const response = await nativeFetch('/api/system/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || '保存失败');
+        if (!response.ok || data.error) throw new Error(data.error || '保存失败');
         _savedCoreSnapshot = currentCoreSnapshot;
+        _failedCoreSnapshot = null;
         applyDashboardRefreshMs(refreshSeconds * 1000);
         showToast(data.need_restart ? '系统设置已保存，服务配置重启后生效' : '系统设置已保存');
       } catch (error) {
+        _failedCoreSnapshot = _buildCoreSnapshot();
         showToast(error.message, 'error');
       } finally {
         saveBtn.disabled = false;
@@ -7165,7 +7400,9 @@
       const checkboxes = Array.from(document.querySelectorAll('.node-checkbox'));
       const selectedVisible = checkboxes.reduce((total, checkbox) => total + (checkbox.checked ? 1 : 0), 0);
 
-      if (buttonsBar) buttonsBar.style.display = count > 0 ? 'flex' : 'none';
+      if (buttonsBar) {
+        buttonsBar.querySelectorAll('button').forEach(button => { button.disabled = count === 0; });
+      }
       if (countEl) countEl.textContent = count;
       if (selectAllCheckbox) {
         selectAllCheckbox.disabled = checkboxes.length === 0;
@@ -7335,7 +7572,15 @@
       const checkboxes = Array.from(document.querySelectorAll('.subscription-checkbox'));
       const selectedVisible = checkboxes.reduce((total, checkbox) => total + (checkbox.checked ? 1 : 0), 0);
 
-      if (buttonsBar) buttonsBar.style.display = count > 0 ? 'flex' : 'none';
+      if (buttonsBar) {
+        buttonsBar.querySelectorAll('button').forEach(button => { button.disabled = count === 0; });
+      }
+      const deleteButton = document.getElementById('subscriptionBatchDeleteBtn');
+      if (deleteButton) {
+        const action = currentProjectID ? '移出' : '删除';
+        deleteButton.textContent = '🗑 ' + action;
+        deleteButton.title = '批量' + action + '选中订阅';
+      }
       if (countEl) countEl.textContent = count;
       if (selectAllCheckbox) {
         selectAllCheckbox.disabled = checkboxes.length === 0;
@@ -7382,28 +7627,41 @@
         showToast('请先选择要更新的订阅', 'error');
         return;
       }
+      await refreshManagedSubscription(Array.from(selectedSubscriptionURLs));
+    }
 
+    async function runSubscriptionBatch(action, operation) {
       const urls = Array.from(selectedSubscriptionURLs);
-      const confirmed = confirm(`确定要更新选中的 ${urls.length} 个订阅吗？`);
-      if (!confirmed) return;
-
-      showToast('开始批量更新订阅...');
-
-      let successCount = 0;
-      let failedCount = 0;
-
-      for (const url of urls) {
-        try {
-          await refreshManagedSubscription(url);
-          successCount++;
-        } catch (error) {
-          failedCount++;
+      const projectID = currentProjectID;
+      let successCount = 0, skippedCount = 0, failedCount = 0;
+      const failures = [];
+      showFullscreenLoading('批量' + action + '订阅中...', '已满足条件的订阅会自动跳过');
+      try {
+        for (const url of urls) {
+          let result = 'failed';
+          try {
+            if (currentProjectID !== projectID) throw new Error('项目已切换，剩余操作已取消');
+            result = await operation(url);
+          } catch (error) {
+            failures.push(error.message);
+          }
+          if (result === 'success') successCount++;
+          else if (result === 'skipped') skippedCount++;
+          else failedCount++;
+          if ((result === 'success' || result === 'skipped') && currentProjectID === projectID) selectedSubscriptionURLs.delete(url);
         }
+        renderSubscriptionSelectionState();
+        try {
+          await loadSubscriptionsPage();
+          await refresh();
+        } catch (error) {
+          failures.push('刷新页面失败：' + error.message);
+        }
+        const detail = failures.length ? '；' + failures.join('；') : '';
+        showToast('批量' + action + '完成！成功 ' + successCount + ' 个，跳过 ' + skippedCount + ' 个，失败 ' + failedCount + ' 个' + detail, failedCount || failures.length ? 'error' : 'success');
+      } finally {
+        hideFullscreenLoading();
       }
-
-      showToast(`批量更新完成！成功 ${successCount} 个，失败 ${failedCount} 个`, 'success');
-      clearSubscriptionSelection();
-      await fetchSubscriptions();
     }
 
     async function batchToggleSubscriptions(enabled) {
@@ -7411,58 +7669,23 @@
         showToast('请先选择要操作的订阅', 'error');
         return;
       }
-
-      const urls = Array.from(selectedSubscriptionURLs);
       const action = enabled ? '启用' : '禁用';
-      const confirmed = confirm(`确定要${action}选中的 ${urls.length} 个订阅吗？`);
-      if (!confirmed) return;
-
-      showToast(`开始批量${action}订阅...`);
-
-      let successCount = 0;
-      let failedCount = 0;
-
-      for (const url of urls) {
-        try {
-          await toggleSubscription(url, enabled);
-          successCount++;
-        } catch (error) {
-          failedCount++;
-        }
-      }
-
-      showToast(`批量${action}完成！成功 ${successCount} 个，失败 ${failedCount} 个`, 'success');
-      clearSubscriptionSelection();
-      await fetchSubscriptions();
+      const scopeHint = currentProjectID ? '仅影响当前项目。' : '全局状态变更会同步到使用该订阅的项目。';
+      if (!confirm('确定要' + action + '选中的 ' + selectedSubscriptionURLs.size + ' 个订阅吗？\n\n' + scopeHint + '已处于目标状态的会跳过。')) return;
+      await runSubscriptionBatch(action, url => toggleSubscription(url, enabled, {confirmAction: false, reload: false, skipUnchanged: true}));
     }
 
     async function batchDeleteSubscriptions() {
+      const action = currentProjectID ? '移出' : '删除';
       if (selectedSubscriptionURLs.size === 0) {
-        showToast('请先选择要删除的订阅', 'error');
+        showToast('请先选择要' + action + '的订阅', 'error');
         return;
       }
-
-      const urls = Array.from(selectedSubscriptionURLs);
-      const confirmed = confirm(`确定要删除选中的 ${urls.length} 个订阅吗？此操作不可恢复！`);
-      if (!confirmed) return;
-
-      showToast('开始批量删除订阅...');
-
-      let successCount = 0;
-      let failedCount = 0;
-
-      for (const url of urls) {
-        try {
-          await deleteSubscription(url);
-          successCount++;
-        } catch (error) {
-          failedCount++;
-        }
-      }
-
-      showToast(`批量删除完成！成功 ${successCount} 个，失败 ${failedCount} 个`, 'success');
-      clearSubscriptionSelection();
-      await fetchSubscriptions();
+      const scopeHint = currentProjectID
+        ? '仅从当前项目移出订阅及其节点，全局订阅和其他项目不会受影响。'
+        : '将删除全局订阅及所有项目中对应的节点，此操作不可恢复。';
+      if (!confirm('确定要' + action + '选中的 ' + selectedSubscriptionURLs.size + ' 个订阅吗？\n\n' + scopeHint)) return;
+      await runSubscriptionBatch(action, url => deleteSubscription(url, {confirmAction: false, reload: false, skipUnchanged: true}));
     }
 
     function batchApplyToProjects() {
@@ -7476,90 +7699,48 @@
 
     function showBatchApplyModal() {
       const urls = Array.from(selectedSubscriptionURLs);
-      document.getElementById('batchApplyModalTitle').textContent = `将 ${urls.length} 个订阅应用到项目`;
+      document.getElementById('batchApplyModalTitle').textContent = '批量应用订阅到项目';
+      document.getElementById('batchApplySubscriptionCount').textContent = urls.length;
+      document.getElementById('batchApplyProjectSearch').value = '';
       populateBatchApplyProjects();
       document.getElementById('batchApplyModalOverlay').classList.add('show');
+      document.getElementById('batchApplyProjectSearch').focus();
     }
 
     function populateBatchApplyProjects() {
       const grid = document.getElementById('batchApplyProjectCheckboxes');
       const projects = selectableProjects();
-      if (!projects.length) {
-        grid.innerHTML = `<em style="font-size:12px;color:var(--text-muted);">${projectPickerEmptyHint()}</em>`;
-        return;
-      }
-
-      // 获取所有选中订阅的已使用项目列表
-      const urls = Array.from(selectedSubscriptionURLs);
-      const allUsedProjects = new Set();
-
-      urls.forEach(url => {
-        const subscription = subscriptionsCache.find(s => s.url === url);
-        if (subscription && subscription.used_by_projects) {
-          subscription.used_by_projects.forEach(p => allUsedProjects.add(p));
-        }
-      });
-
-      grid.innerHTML = projects.map((project, index) => {
-        const id = `batchproj-${index}`;
-        const name = project.name || project.id;
-
-        // 检查该项目是否已经使用了选中的任何一个订阅
-        const isUsed = Array.from(allUsedProjects).some(p =>
-          p === project.id ||
-          p === project.name ||
-          p.toLowerCase() === project.id.toLowerCase() ||
-          (project.name && p.toLowerCase() === project.name.toLowerCase())
-        );
-
-        return `<div class="checkbox-row" title="${escapeHtml(project.id)}">
-          <input type="checkbox" id="${id}" value="${escapeHtml(project.id)}" class="batch-apply-project-checkbox" ${isUsed ? 'checked' : ''} />
-          <label for="${id}">${escapeHtml(name)}</label>
-        </div>`;
-      }).join('');
-    }
-
-    function selectAllBatchApplyProjects() {
-      document.querySelectorAll('.batch-apply-project-checkbox').forEach(cb => cb.checked = true);
-    }
-
-    function invertBatchApplyProjects() {
-      document.querySelectorAll('.batch-apply-project-checkbox').forEach(cb => cb.checked = !cb.checked);
+      const used = new Set(Array.from(selectedSubscriptionURLs).flatMap(projectIdsUsedBySubscription));
+      grid.innerHTML = projects.map(project => sourceProjectOption(project, used.has(project.id))).join('');
+      filterSourceProjects('batchApply');
+      document.getElementById('batchApplyProjectHint').textContent = projects.length
+        ? '仅列出已启动的项目。'
+        : projectPickerEmptyHint();
     }
 
     async function submitBatchApply() {
-      const selectedProjects = Array.from(document.querySelectorAll('.batch-apply-project-checkbox:checked'))
-        .map(cb => cb.value);
-
+      const selectedProjects = Array.from(document.querySelectorAll('#batchApplyProjectCheckboxes input:checked')).map(cb => cb.value);
       if (selectedProjects.length === 0) {
         showToast('请至少选择一个项目', 'error');
         return;
       }
-
-      const urls = Array.from(selectedSubscriptionURLs);
-      const confirmed = confirm(`确定要将 ${urls.length} 个订阅应用到 ${selectedProjects.length} 个项目吗？`);
-      if (!confirmed) return;
-
-      document.getElementById('batchApplyModalOverlay').classList.remove('show');
-      showToast('开始批量应用订阅到项目...');
-
-      let successCount = 0;
-      let failedCount = 0;
-
-      for (const url of urls) {
-        try {
-          // 这里需要调用API将订阅应用到项目
-          // 暂时使用简化逻辑
-          await new Promise(resolve => setTimeout(resolve, 100));
-          successCount++;
-        } catch (error) {
-          failedCount++;
-        }
+      if (selectedSubscriptionURLs.size === 0) {
+        showToast('请先选择要应用的订阅', 'error');
+        return;
       }
-
-      showToast(`批量应用完成！成功 ${successCount} 个，失败 ${failedCount} 个`, 'success');
-      clearSubscriptionSelection();
-      await fetchSubscriptions();
+      if (!confirm('确定要将 ' + selectedSubscriptionURLs.size + ' 个订阅应用到 ' + selectedProjects.length + ' 个项目吗？\n\n已关联的项目会跳过，其他已有项目关联会保留。')) return;
+      document.getElementById('batchApplyModalOverlay').classList.remove('show');
+      await runSubscriptionBatch('应用', async url => {
+        const response = await fetch(globalScopePath('/api/subscriptions'), {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({url, projects: selectedProjects, scope: 'global'})
+        });
+        const data = await response.json();
+        if (!response.ok || data.error) throw new Error(data.error || '应用失败');
+        if (data.reload_error) throw new Error('项目关联已保存，但重载失败：' + data.reload_error);
+        return data.skipped ? 'skipped' : 'success';
+      });
     }
 
   </script>

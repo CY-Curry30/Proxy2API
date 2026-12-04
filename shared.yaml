@@ -1,3 +1,7 @@
+subscription_updates:
+    https://234.qzz.io/fsllistyaml:
+        enabled: true
+        interval: 12h0m0s
 nodes_file: nodes.txt
 subscriptions:
     - https://234.qzz.io/fsllistyaml

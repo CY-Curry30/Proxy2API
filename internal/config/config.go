@@ -40,21 +40,22 @@ func ApplySubscriptionRequestHeaders(req *http.Request) {
 
 // Config describes the high level settings for the proxy pool server.
 type Config struct {
-	Mode                  string                    `yaml:"mode"`
-	Listener              ListenerConfig            `yaml:"listener"`
-	MultiPort             MultiPortConfig           `yaml:"multi_port"`
-	Pool                  PoolConfig                `yaml:"pool"`
-	Upstreams             UpstreamSettings          `yaml:"upstreams,omitempty"`
-	Sticky                StickyConfig              `yaml:"sticky"`
-	Management            ManagementConfig          `yaml:"management"`
-	Probe                 ProbeConfig               `yaml:"probe,omitempty"`
-	Cooldown              CooldownConfig            `yaml:"cooldown,omitempty"`
-	SubscriptionRefresh   SubscriptionRefreshConfig `yaml:"subscription_refresh"`
-	Log                   LogConfig                 `yaml:"log"`
-	Nodes                 []NodeConfig              `yaml:"nodes"`
-	NodesFile             string                    `yaml:"nodes_file"`                       // 节点文件路径，每行一个 URI
-	Subscriptions         []string                  `yaml:"subscriptions"`                    // 订阅链接列表
-	DisabledSubscriptions []string                  `yaml:"disabled_subscriptions,omitempty"` // 手动关闭的订阅（只能手动开启）
+	SubscriptionUpdates   map[string]SubscriptionUpdateConfig `yaml:"subscription_updates,omitempty"`
+	Mode                  string                              `yaml:"mode"`
+	Listener              ListenerConfig                      `yaml:"listener"`
+	MultiPort             MultiPortConfig                     `yaml:"multi_port"`
+	Pool                  PoolConfig                          `yaml:"pool"`
+	Upstreams             UpstreamSettings                    `yaml:"upstreams,omitempty"`
+	Sticky                StickyConfig                        `yaml:"sticky"`
+	Management            ManagementConfig                    `yaml:"management"`
+	Probe                 ProbeConfig                         `yaml:"probe,omitempty"`
+	Cooldown              CooldownConfig                      `yaml:"cooldown,omitempty"`
+	SubscriptionRefresh   SubscriptionRefreshConfig           `yaml:"subscription_refresh"`
+	Log                   LogConfig                           `yaml:"log"`
+	Nodes                 []NodeConfig                        `yaml:"nodes"`
+	NodesFile             string                              `yaml:"nodes_file"`                       // 节点文件路径，每行一个 URI
+	Subscriptions         []string                            `yaml:"subscriptions"`                    // 订阅链接列表
+	DisabledSubscriptions []string                            `yaml:"disabled_subscriptions,omitempty"` // 手动关闭的订阅（只能手动开启）
 	// AutoDisabledSubscriptions holds subscriptions closed by the traffic/expiry
 	// rule. They are kept apart from the manual list so a renewal can reopen them
 	// automatically while an operator's own pause is never undone by a refresh.
@@ -78,7 +79,8 @@ type Config struct {
 	// inheritedDisabledSubscriptions mirrors the shared catalog's close list.
 	// It is never persisted: a project must not be able to reopen a subscription
 	// the operator closed globally, and it must not own that decision either.
-	inheritedDisabledSubscriptions []string `yaml:"-"`
+	inheritedDisabledSubscriptions     []string `yaml:"-"`
+	inheritedAutoDisabledSubscriptions []string `yaml:"-"`
 }
 
 // LogConfig controls log output and rotation.
@@ -242,7 +244,8 @@ func ValidateCooldownDuration(duration time.Duration) error {
 	return nil
 }
 
-// SubscriptionRefreshConfig controls subscription auto-refresh and reload settings.
+// SubscriptionRefreshConfig retains legacy scheduling fields for migration and
+// controls subscription fetch and runtime reload settings.
 type SubscriptionRefreshConfig struct {
 	Enabled            bool          `yaml:"enabled"`              // 是否启用定时刷新
 	Interval           time.Duration `yaml:"interval"`             // 刷新间隔，默认 24 小时
@@ -411,12 +414,17 @@ func (c *Config) SubscriptionManuallyDisabled(rawURL string) bool {
 // subscription in this scope. It is cleared automatically once a refresh shows
 // the subscription is usable again.
 func (c *Config) SubscriptionAutoDisabled(rawURL string) bool {
-	return containsStringValue(c.AutoDisabledSubscriptions, rawURL)
+	return containsStringValue(c.AutoDisabledSubscriptions, rawURL) || containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
 }
 
 // SubscriptionGloballyDisabled reports whether the shared catalog closed the
 // subscription. Projects inherit this gate and may not reopen it locally.
 func (c *Config) SubscriptionGloballyDisabled(rawURL string) bool {
+	return c.SubscriptionGloballyManuallyDisabled(rawURL) || containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
+}
+
+// SubscriptionGloballyManuallyDisabled excludes recoverable quota/expiry closes.
+func (c *Config) SubscriptionGloballyManuallyDisabled(rawURL string) bool {
 	return containsStringValue(c.inheritedDisabledSubscriptions, rawURL)
 }
 
@@ -536,6 +544,7 @@ func (c *Config) SetSubscriptionEnabled(rawURL string, enabled bool) {
 func (c *Config) SetSubscriptionAutoDisabled(rawURL string, disabled bool) {
 	if !disabled {
 		c.AutoDisabledSubscriptions = removeStringValue(c.AutoDisabledSubscriptions, rawURL)
+		c.inheritedAutoDisabledSubscriptions = removeStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
 		return
 	}
 	if c.SubscriptionManuallyDisabled(rawURL) {
@@ -889,13 +898,13 @@ func loadProjectWithSharedOptions(path string, shared *Config, persistPorts, rec
 	project.skipRuntimeRecovery = !recoverRuntimeState
 	project.sourcesShared = true
 	project.Subscriptions = append([]string(nil), shared.Subscriptions...)
+	project.SubscriptionUpdates = CloneSubscriptionUpdates(shared.SubscriptionUpdates)
 	// The catalog's close list is a gate, not project state: a project must not
 	// be able to reopen a subscription the operator closed globally, and it must
 	// not persist that decision into its own file either. The project keeps its
 	// own manual and rule-driven lists, which decodeConfig already loaded.
-	inherited := append([]string(nil), shared.DisabledSubscriptions...)
-	inherited = append(inherited, shared.AutoDisabledSubscriptions...)
-	project.SetInheritedDisabledSubscriptions(inherited)
+	project.SetInheritedDisabledSubscriptions(shared.DisabledSubscriptions)
+	project.inheritedAutoDisabledSubscriptions = append([]string(nil), shared.AutoDisabledSubscriptions...)
 	// Apply per-project subscription selection and exclusion filters. When both
 	// lists are empty, the project uses all shared subscriptions for backward
 	// compatibility.
@@ -3278,6 +3287,7 @@ func (c *Config) SaveSettings() error {
 	saveCfg.Log = c.Log
 	if !c.sourcesShared {
 		saveCfg.Subscriptions = c.Subscriptions
+		saveCfg.SubscriptionUpdates = CloneSubscriptionUpdates(c.SubscriptionUpdates)
 	}
 	// Pause state belongs to the scope that owns it: a shared-source project
 	// must not copy the catalog's URL list, but its own manual and rule-driven
@@ -3317,11 +3327,12 @@ func (c *Config) SaveSettings() error {
 }
 
 type sharedSourcesDocument struct {
-	NodesFile                 string       `yaml:"nodes_file,omitempty"`
-	Subscriptions             []string     `yaml:"subscriptions,omitempty"`
-	DisabledSubscriptions     []string     `yaml:"disabled_subscriptions,omitempty"`
-	AutoDisabledSubscriptions []string     `yaml:"auto_disabled_subscriptions,omitempty"`
-	Nodes                     []NodeConfig `yaml:"nodes,omitempty"`
+	SubscriptionUpdates       map[string]SubscriptionUpdateConfig `yaml:"subscription_updates,omitempty"`
+	NodesFile                 string                              `yaml:"nodes_file,omitempty"`
+	Subscriptions             []string                            `yaml:"subscriptions,omitempty"`
+	DisabledSubscriptions     []string                            `yaml:"disabled_subscriptions,omitempty"`
+	AutoDisabledSubscriptions []string                            `yaml:"auto_disabled_subscriptions,omitempty"`
+	Nodes                     []NodeConfig                        `yaml:"nodes,omitempty"`
 }
 
 func (c *Config) loadSharedDocument() (sharedSourcesDocument, error) {
@@ -3366,6 +3377,7 @@ func (c *Config) saveSharedSettings() error {
 	}
 	c.normalizeDisabledSubscriptions()
 	doc.Subscriptions = append([]string(nil), c.Subscriptions...)
+	doc.SubscriptionUpdates = CloneSubscriptionUpdates(c.SubscriptionUpdates)
 	doc.DisabledSubscriptions = append([]string(nil), c.DisabledSubscriptions...)
 	doc.AutoDisabledSubscriptions = append([]string(nil), c.AutoDisabledSubscriptions...)
 	return c.saveSharedDocument(doc)

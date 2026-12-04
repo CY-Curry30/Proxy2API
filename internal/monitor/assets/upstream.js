@@ -5,68 +5,86 @@ let upstreamDialogToken = 0;
 
 function upstreamEditorMarkup(id, kind, newNode) {
   const subscription = kind === 'subscription';
-  const toggle = subscription || newNode;
   return `<section class="upstream-editor" id="${id}" aria-label="前置代理">
-    <header class="upstream-heading">
-      <div>
-        ${toggle ? `<label for="${id}-enabled">使用前置代理</label>` : '<strong>前置代理</strong>'}
-        ${subscription ? '<p class="upstream-hint">为此订阅的节点指定连接时使用的代理。</p>' : ''}
-        ${newNode ? `<p class="upstream-hint">${projectsCache.length ? '启用后，所选项目将通过此前置代理连接新增节点。' : '创建项目后即可为节点设置前置代理。'}</p>` : ''}
-      </div>
-      ${toggle ? `<input id="${id}-enabled" class="upstream-switch" type="checkbox" role="switch" aria-controls="${id}-fields" data-up="enabled" ${newNode && !projectsCache.length ? 'disabled' : ''}/>` : ''}
-    </header>
-    <div data-up="effective" class="upstream-hint" role="status"></div>
-    <div class="form-group" data-up="action-fields" ${toggle ? 'hidden' : ''}>
-      <label for="${id}-action">连接方式</label>
-      <select id="${id}-action" data-up="action">
-        <option value="set">设置前置代理</option>
-        ${toggle ? '' : '<option value="direct">移除前置，使用直连</option>'}
-        <option value="inherit">${toggle ? '无前置代理' : '恢复继承订阅'}</option>
-      </select>
-    </div>
-    <div id="${id}-fields" data-up="proxy-fields" hidden>
-      <fieldset class="upstream-sources" data-up="source-fields">
-        <legend>前置代理来源</legend>
+    <div class="upstream-config">
+      <header class="upstream-heading">
         <div>
-          <label><input type="radio" name="${id}-source" data-up="source-node" ${subscription ? 'checked' : ''}/>从已有节点选择</label>
-          <label><input type="radio" name="${id}-source" data-up="source-manual" ${subscription ? '' : 'checked'}/>手动填写地址</label>
+          <label for="${id}-enabled">使用前置代理</label>
+          <p class="upstream-hint">${newNode && !projectsCache.length ? '创建项目后即可设置前置代理。' : '为所选项目的节点指定连接时使用的代理。'}</p>
         </div>
-      </fieldset>
-      <div data-up="node" hidden>
-        <div class="upstream-filters">
-          <div class="form-group">
-            <label for="${id}-subscription">来源订阅</label>
-            <select id="${id}-subscription" data-up="subscription-filter"><option value="">全部来源</option></select>
+        <input id="${id}-enabled" class="upstream-switch" type="checkbox" role="switch" aria-controls="${id}-fields" data-up="enabled" ${newNode && !projectsCache.length ? 'disabled' : ''}/>
+      </header>
+      <div data-up="effective" class="upstream-hint" role="status"></div>
+      <div class="form-group" data-up="action-fields" hidden>
+        <label for="${id}-action" data-up="action-label">连接方式</label>
+        <select id="${id}-action" data-up="action">
+          <option value="set">设置前置代理</option>
+          ${subscription || newNode ? '' : '<option value="direct">使用直连</option>'}
+          <option value="inherit">${subscription || newNode ? '无前置代理' : '继承订阅设置'}</option>
+        </select>
+      </div>
+      <div id="${id}-fields" data-up="proxy-fields" hidden>
+        <fieldset class="upstream-sources" data-up="source-fields">
+          <legend>前置代理来源</legend>
+          <div>
+            <label><input type="radio" name="${id}-source" data-up="source-node" checked/>从已有节点选择</label>
+            <label><input type="radio" name="${id}-source" data-up="source-manual"/>手动填写地址</label>
+          </div>
+        </fieldset>
+        <div data-up="node" hidden>
+          <div class="upstream-filters">
+            <div class="form-group">
+              <label for="${id}-subscription">来源订阅</label>
+              <select id="${id}-subscription" data-up="subscription-filter"><option value="">全部来源</option></select>
+            </div>
+            <div class="form-group">
+              <label for="${id}-search">筛选节点</label>
+              <input id="${id}-search" type="search" data-up="name-filter" placeholder="输入节点名称"/>
+            </div>
           </div>
           <div class="form-group">
-            <label for="${id}-search">筛选节点</label>
-            <input id="${id}-search" type="search" data-up="name-filter" placeholder="输入节点名称"/>
+            <label for="${id}-candidate">前置节点</label>
+            <select id="${id}-candidate" data-up="candidate"><option value="">请选择前置节点</option></select>
+            <p class="upstream-hint" data-up="candidate-status" role="status"></p>
+            <button type="button" class="btn btn-sm" data-up="retry" hidden>重新加载节点</button>
           </div>
         </div>
         <div class="form-group">
-          <label for="${id}-candidate">前置节点</label>
-          <select id="${id}-candidate" data-up="candidate"><option value="">请选择前置节点</option></select>
-          <p class="upstream-hint" data-up="candidate-status" role="status"></p>
-          <button type="button" class="btn btn-sm" data-up="retry" hidden>重新加载节点</button>
+          <label for="${id}-uri">前置代理 URI</label>
+          <textarea id="${id}-uri" data-up="uri" rows="2" spellcheck="false" placeholder="socks5://主机:端口"></textarea>
         </div>
-      </div>
-      <div class="form-group">
-        <label for="${id}-uri">前置代理 URI</label>
-        <textarea id="${id}-uri" data-up="uri" rows="2" spellcheck="false" placeholder="socks5://主机:端口"></textarea>
-      </div>
-      <div class="upstream-options">
-        <label><input type="checkbox" data-up="insecure"/>跳过前置代理证书验证</label>
-        <div data-up="test-fields">
-          <button type="button" class="btn btn-sm" data-up="test">测试前置连通性</button>
-          <span data-up="test-status" role="status" aria-live="polite"></span>
+        <div class="upstream-options">
+          <label><input type="checkbox" data-up="insecure"/>跳过前置代理证书验证</label>
+          <div data-up="test-fields">
+            <button type="button" class="btn btn-sm" data-up="test">测试前置连通性</button>
+            <span data-up="test-status" role="status" aria-live="polite"></span>
+          </div>
         </div>
       </div>
     </div>
-    <div class="form-group" data-up="project-fields" ${newNode ? 'hidden' : ''}>
-      <strong>前置代理适用项目</strong>
-      <div data-up="projects" class="checkbox-grid upstream-projects"></div>
-      <p class="upstream-hint" data-up="project-hint"></p>
-    </div>
+    <section class="source-projects" data-up="project-fields" aria-labelledby="${id}-projects-title" ${newNode ? 'hidden' : ''}>
+      <div class="source-project-heading project-heading-with-hint">
+        <div class="project-heading-meta">
+          <h3 id="${id}-projects-title">前置代理使用项目</h3>
+          <p class="source-hint" data-up="project-hint"></p>
+        </div>
+        <input id="${id}-project-search" class="setting-input source-project-search" type="search" data-up="project-search" placeholder="搜索名称或 ID" aria-label="搜索前置代理使用项目" aria-controls="${id}-projects" autocomplete="off" spellcheck="false"/>
+      </div>
+      <div class="source-project-picker">
+        <div class="source-project-list">
+          <div id="${id}-projects" data-up="projects" class="checkbox-grid"></div>
+          <p class="source-hint source-project-empty" data-up="project-empty" role="status" hidden></p>
+        </div>
+        <div class="source-project-footer">
+          <div class="source-project-actions">
+            <span class="source-project-count" data-up="project-count" aria-live="polite">已选 0 / 0</span>
+            <button type="button" class="source-link" data-up="project-select">全选<span hidden>匹配项</span></button>
+            <button type="button" class="source-link" data-up="project-invert">反选<span hidden>匹配项</span></button>
+            <button type="button" class="source-link" data-up="project-clear">清空<span hidden>匹配项</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
     <p data-up="error" role="alert"></p>
   </section>`;
 }
@@ -82,7 +100,7 @@ function upstreamFormValue(id) {
 function changedUpstreamDraft(id) {
   const state = upstreamEditors.get(id);
   if (state && state.scope !== currentProjectID) throw new Error('项目视图已切换，请重新打开编辑窗口');
-  if (state?.kind === 'subscription' && upstreamElement(id, 'action').value === 'inherit' && !state.entries.some(entry => entry.explicit)) return null;
+  if (state && (state.kind === 'subscription' || !state.keys.length) && upstreamElement(id, 'action').value === 'inherit' && !state.entries.some(entry => entry.explicit)) return null;
   if (!state?.ready || state.initial === upstreamFormValue(id) || upstreamElement(id, 'action').value === 'keep') return null;
   return readUpstreamEditor(id);
 }
@@ -135,8 +153,48 @@ function loadUpstreamFields(id, proxy) {
   upstreamElement(id, 'candidate').value = candidate?.id || '';
 }
 
+function updateUpstreamProjectSearch(id) {
+  const search = upstreamElement(id, 'project-search');
+  const grid = upstreamElement(id, 'projects');
+  if (!search || !grid) return;
+  const matches = filterProjectRows(search, grid, upstreamElement(id, 'project-empty'));
+  grid.hidden = !matches;
+  const total = grid.childElementCount;
+  const selected = grid.querySelectorAll('input:checked').length;
+  upstreamElement(id, 'project-count').textContent = '已选 ' + selected + ' / ' + total + (search.value.trim() ? ' · 匹配 ' + matches : '');
+  const editable = Array.from(grid.querySelectorAll('label:not([hidden]) input')).some(box => !box.disabled);
+  for (const action of ['select', 'invert', 'clear']) {
+    const button = upstreamElement(id, 'project-' + action);
+    button.disabled = !editable;
+    button.querySelector('span').hidden = !search.value.trim();
+  }
+}
+
+function syncNewNodeUpstreamProjects(id) {
+  const state = upstreamEditors.get(id);
+  if (!state || state.kind !== 'node' || state.keys.length) return;
+  const available = new Set(selectedNodeProjectIDs());
+  const projects = (projectsCache || []).filter(project => available.has(project.id));
+  const ids = projects.map(project => project.id);
+  if (state.nodeProjectIDs && sameProjectSelection(state.nodeProjectIDs, ids)) return;
+  const grid = upstreamElement(id, 'projects');
+  const checked = new Set(Array.from(grid.querySelectorAll('input:checked'), box => box.value));
+  const previous = new Set(state.nodeProjectIDs || []);
+  grid.innerHTML = projects.map(project => {
+    const current = project.id === state.scope;
+    return sourceProjectOption(project, current || checked.has(project.id) || !previous.has(project.id),
+      project.status === 'running' ? '' : '（已停止）', current && state.lockCurrentProject);
+  }).join('');
+  state.nodeProjectIDs = ids;
+  upstreamElement(id, 'project-hint').textContent = projects.length
+    ? '仅列出项目可用范围内的项目。' : '请先在项目可用范围中选择项目。';
+  invalidateUpstreamTest(id);
+}
+
 function syncUpstreamEditor(id) {
   const state = upstreamEditors.get(id);
+  syncNewNodeUpstreamProjects(id);
+  updateUpstreamProjectSearch(id);
   const el = (key) => upstreamElement(id, key);
   const action = el('action').value;
   const editing = action === 'set';
@@ -156,11 +214,18 @@ function syncUpstreamEditor(id) {
   }
   if (preview && (action === 'keep' || !state.manualURI)) loadUpstreamFields(id, preview);
   const fromNode = el('source-node').checked;
+  const editNode = state.kind === 'node' && state.keys.length > 0;
+  const multiple = state.mixed || state.keys.length > 1;
+  el('enabled').checked = editing;
+  el('enabled').hidden = !!multiple;
+  el('action-fields').hidden = !multiple && (!editNode || editing);
+  el('action-label').textContent = multiple ? '连接方式' : '关闭后连接方式';
+  el('action').querySelector('[value="set"]').hidden = !multiple && !editing;
+  if (action === 'inherit' || action === 'direct') state.inactiveAction = action;
   if (state.kind === 'subscription') {
-    el('enabled').checked = editing;
-    el('enabled').hidden = !!state.mixed;
-    el('action-fields').hidden = !state.mixed;
     el('project-fields').hidden = !editing && !state.entries.some(entry => entry.explicit);
+  } else if (!state.keys.length) {
+    el('project-fields').hidden = !editing;
   }
   el('proxy-fields').hidden = !editing && !preview;
   el('source-fields').hidden = !editing;
@@ -242,9 +307,11 @@ async function loadUpstreamCandidates(id) {
 async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 'node', keys = [], inherited = {} } = {}) {
   const creating = !keys.length;
   const newNode = creating && kind === 'node';
+  const creatingSubscription = creating && kind === 'subscription';
   host.innerHTML = upstreamEditorMarkup(id, kind, newNode);
   const state = {
     scope,
+    lockCurrentProject: !!scope,
     kind,
     keys,
     candidates: [],
@@ -259,19 +326,30 @@ async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 
   };
   upstreamEditors.set(id, state);
   const editor = document.getElementById(id);
-  const creatingSubscription = creating && kind === 'subscription';
   editor.inert = !creating;
+  const projectSearch = upstreamElement(id, 'project-search');
+  enhanceProjectSearch(projectSearch);
+  projectSearch.addEventListener('input', () => updateUpstreamProjectSearch(id));
+  for (const action of ['select', 'invert', 'clear']) {
+    upstreamElement(id, 'project-' + action).addEventListener('click', () => {
+      upstreamElement(id, 'projects').querySelectorAll('label:not([hidden]) input:not(:disabled)').forEach(box => { box.checked = action === 'invert' ? !box.checked : action === 'select'; });
+      invalidateUpstreamTest(id);
+      syncUpstreamEditor(id);
+    });
+  }
   editor.addEventListener('input', (event) => {
+    if (event.target === projectSearch) return;
     if (event.target === upstreamElement(id, 'uri') && !event.target.readOnly) state.manualURI = event.target.value;
     if (event.target === upstreamElement(id, 'insecure')) state.draftInsecure = event.target.checked;
     invalidateUpstreamTest(id);
   });
   editor.addEventListener('change', (event) => {
+    if (event.target === projectSearch) return;
     if (event.target === upstreamElement(id, 'enabled')) {
-      upstreamElement(id, 'action').value = event.target.checked ? 'set' : 'inherit';
-      if (creatingSubscription && !state.scope && event.target.checked && !upstreamElement(id, 'projects').querySelector('input:checked')) {
+      upstreamElement(id, 'action').value = event.target.checked ? 'set' : state.inactiveAction || 'inherit';
+      if (creatingSubscription && event.target.checked && !upstreamElement(id, 'projects').querySelector('input:checked:not(:disabled)')) {
         const selected = new Set(selectedSubscriptionProjectIds(''));
-        for (const box of upstreamElement(id, 'projects').querySelectorAll('input')) box.checked = selected.has(box.value);
+        for (const box of upstreamElement(id, 'projects').querySelectorAll('input')) box.checked = box.disabled || selected.has(box.value);
       }
     }
     if (event.target === upstreamElement(id, 'subscription-filter')) filterUpstreamCandidates(id);
@@ -285,26 +363,13 @@ async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 
   upstreamElement(id, 'retry').addEventListener('click', () => loadUpstreamCandidates(id));
   upstreamElement(id, 'test').addEventListener('click', () => testUpstreamEditor(id));
   upstreamElement(id, 'projects').innerHTML = (newNode ? [] : projectsCache || [])
-    .map(
-      (p) =>
-        '<label class="checkbox-row"><input type="checkbox" value="' +
-        escapeHtml(p.id) +
-        '" ' +
-        (p.id === scope ? 'checked disabled' : '') +
-        '/>' +
-        escapeHtml(p.name || p.id) +
-        (p.id === scope ? '（当前项目）' : '') +
-        (p.status === 'running' ? '' : '（已停止）') +
-        '</label>',
-    )
+    .map(project => sourceProjectOption(project, project.id === scope,
+      project.status === 'running' ? '' : '（已停止）', project.id === scope && state.lockCurrentProject))
     .join('');
   const projectHint = upstreamElement(id, 'project-hint');
   const projectGrid = upstreamElement(id, 'projects');
   if (!projectGrid.childElementCount) {
     projectHint.textContent = '请先在项目管理中创建项目，再设置前置代理。';
-  } else if (scope && projectGrid.childElementCount === 1) {
-    projectGrid.hidden = true;
-    projectHint.textContent = projectGrid.textContent.trim();
   } else {
     projectHint.textContent = creatingSubscription ? '勾选的项目会使用此订阅及其前置代理。' : '修改仅应用到勾选的项目。';
   }
@@ -374,10 +439,9 @@ function readUpstreamEditor(id) {
   if (!state?.ready) throw new Error('前置代理配置尚未加载完成');
   if (state.scope !== currentProjectID) throw new Error('项目视图已切换，请重新打开前置代理设置');
   const action = upstreamElement(id, 'action').value;
-  const newNode = state.kind === 'node' && !state.keys.length;
-  const project_ids = newNode ? selectedNodeProjectIDs()
-    : Array.from(upstreamElement(id, 'projects').querySelectorAll('input:checked'), c => c.value);
-  if (!newNode && state.scope && !project_ids.includes(state.scope)) project_ids.push(state.scope);
+  syncNewNodeUpstreamProjects(id);
+  const project_ids = Array.from(upstreamElement(id, 'projects').querySelectorAll('input:checked'), c => c.value);
+  if (state.lockCurrentProject && !project_ids.includes(state.scope)) project_ids.push(state.scope);
   if (!project_ids.length) throw new Error('请至少选择一个前置代理适用项目');
   let proxy = {};
   if (action === 'set') {
@@ -418,7 +482,7 @@ async function testUpstreamEditor(id) {
         payload.subscription_url = url;
       }
     }
-    const endpoint = state.scope
+    const endpoint = state.lockCurrentProject
       ? '/api/projects/' + encodeURIComponent(state.scope) + '/upstreams/test'
       : '/api/upstreams/test?scope=global';
     const response = await nativeFetch(endpoint, {
@@ -461,7 +525,8 @@ async function showBatchNodeEdit() {
   }
   const scope = currentProjectID, token = ++upstreamDialogToken;
   upstreamDialogContext = {keys, scope, token};
-  document.getElementById('upstreamModalTitle').textContent = '批量编辑节点（' + keys.length + ' 个）';
+  document.getElementById('upstreamModalTitle').textContent = '批量编辑节点';
+  document.getElementById('upstreamSelectedNodeCount').textContent = keys.length;
   document.getElementById('upstreamModalOverlay').classList.add('show');
   await mountUpstreamEditor(document.getElementById('upstreamModalBody'), 'upstreamDialogEditor', {scope, keys});
 }

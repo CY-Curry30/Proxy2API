@@ -84,23 +84,26 @@ type NodeRecord struct {
 }
 
 type SubscriptionInfo struct {
-	ID             string    `json:"id"`
-	URL            string    `json:"url"`
-	Name           string    `json:"name"`
-	Status         string    `json:"status"`
-	NodeCount      int       `json:"node_count"`
-	Included       bool      `json:"included"`
-	Enabled        bool      `json:"enabled"`
-	UploadBytes    int64     `json:"upload_bytes"`
-	DownloadBytes  int64     `json:"download_bytes"`
-	UsedBytes      int64     `json:"used_bytes"`
-	TotalBytes     int64     `json:"total_bytes"`
-	RemainingBytes int64     `json:"remaining_bytes"`
-	ExpiresAt      int64     `json:"expires_at"`
-	LastRefresh    time.Time `json:"last_refresh"`
-	LastError      string    `json:"last_error,omitempty"`
-	FetchChannel   string    `json:"fetch_channel,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	AutoUpdate      bool      `json:"auto_update"`
+	RefreshInterval string    `json:"refresh_interval"`
+	NextRefresh     time.Time `json:"next_refresh"`
+	ID              string    `json:"id"`
+	URL             string    `json:"url"`
+	Name            string    `json:"name"`
+	Status          string    `json:"status"`
+	NodeCount       int       `json:"node_count"`
+	Included        bool      `json:"included"`
+	Enabled         bool      `json:"enabled"`
+	UploadBytes     int64     `json:"upload_bytes"`
+	DownloadBytes   int64     `json:"download_bytes"`
+	UsedBytes       int64     `json:"used_bytes"`
+	TotalBytes      int64     `json:"total_bytes"`
+	RemainingBytes  int64     `json:"remaining_bytes"`
+	ExpiresAt       int64     `json:"expires_at"`
+	LastRefresh     time.Time `json:"last_refresh"`
+	LastError       string    `json:"last_error,omitempty"`
+	FetchChannel    string    `json:"fetch_channel,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 type SubscriptionState struct {

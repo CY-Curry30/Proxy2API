@@ -146,6 +146,7 @@ var (
 // SubscriptionRefresher interface for subscription manager.
 type SubscriptionRefresher interface {
 	RefreshNow() error
+	UpdateSchedules(map[string]config.SubscriptionUpdateConfig)
 	Status() SubscriptionStatus
 	Subscriptions() []SubscriptionInfo
 	UpdateConfig(urls []string, enabled bool, interval time.Duration)
@@ -217,22 +218,25 @@ func SubscriptionInactiveReason(info SubscriptionInfo) string {
 
 // SubscriptionInfo describes the latest state reported by one subscription.
 type SubscriptionInfo struct {
-	UpstreamSummary string   `json:"upstream_summary,omitempty"`
-	ID              string   `json:"id"`
-	URL             string   `json:"url"`
-	Name            string   `json:"name"`
-	Status          string   `json:"status"`
-	UsedByProjects  []string `json:"used_by_projects"`
-	NodeCount       int      `json:"node_count"`
-	ValidNodeCount  int      `json:"valid_node_count,omitempty"`
-	ProbedNodeCount int      `json:"probed_node_count,omitempty"`
-	Included        bool     `json:"included"`
-	Enabled         bool     `json:"enabled"`
-	UploadBytes     int64    `json:"upload_bytes"`
-	DownloadBytes   int64    `json:"download_bytes"`
-	UsedBytes       int64    `json:"used_bytes"`
-	TotalBytes      int64    `json:"total_bytes"`
-	RemainingBytes  int64    `json:"remaining_bytes"`
+	AutoUpdate      bool      `json:"auto_update"`
+	RefreshInterval string    `json:"refresh_interval"`
+	NextRefresh     time.Time `json:"next_refresh"`
+	UpstreamSummary string    `json:"upstream_summary,omitempty"`
+	ID              string    `json:"id"`
+	URL             string    `json:"url"`
+	Name            string    `json:"name"`
+	Status          string    `json:"status"`
+	UsedByProjects  []string  `json:"used_by_projects"`
+	NodeCount       int       `json:"node_count"`
+	ValidNodeCount  int       `json:"valid_node_count,omitempty"`
+	ProbedNodeCount int       `json:"probed_node_count,omitempty"`
+	Included        bool      `json:"included"`
+	Enabled         bool      `json:"enabled"`
+	UploadBytes     int64     `json:"upload_bytes"`
+	DownloadBytes   int64     `json:"download_bytes"`
+	UsedBytes       int64     `json:"used_bytes"`
+	TotalBytes      int64     `json:"total_bytes"`
+	RemainingBytes  int64     `json:"remaining_bytes"`
 	// Usage is local proxy traffic in the current project/global scope. The
 	// provider's upload/download/used/total fields above remain quota metadata.
 	Usage     *state.TrafficUsage `json:"usage"`
@@ -3500,218 +3504,32 @@ func (s *Server) handleSubscriptionRefresh(w http.ResponseWriter, r *http.Reques
 
 // handleSubscriptionConfig handles GET/PUT for subscription configuration.
 func (s *Server) handleSubscriptionConfig(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		var urls []string
-		var enabled bool
-		var interval string
-		sharedLock := s.sharedSourceLock()
-		sharedLock.RLock()
-		if shared := s.sharedSourceConfig(); shared != nil {
-			urls = append([]string(nil), shared.Subscriptions...)
-		}
-		sharedLock.RUnlock()
-		s.cfgMu.RLock()
-		if s.cfgSrc != nil {
-			enabled = s.cfgSrc.SubscriptionRefresh.Enabled
-			interval = s.cfgSrc.SubscriptionRefresh.Interval.String()
-		}
-		s.cfgMu.RUnlock()
-		writeJSON(w, map[string]any{
-			"subscriptions": urls,
-			"enabled":       enabled,
-			"interval":      interval,
-		})
-
-	case http.MethodPut:
-		if s.catalogOnly {
-			w.WriteHeader(http.StatusConflict)
-			writeJSON(w, map[string]any{"error": "请通过订阅页面管理全局订阅，自动更新计划仅属于项目"})
-			return
-		}
-		if !s.ensureSharedSourceOwner(w) {
-			return
-		}
-		if s.enqueueAsyncMutation(w, r, TaskSpec{
-			Kind:      "subscription.config.update",
-			Scope:     "workspace",
-			Exclusive: true,
-			Message:   "正在更新订阅配置",
-		}, (*Server).handleSubscriptionConfig) {
-			return
-		}
-		var req struct {
-			Subscriptions []string `json:"subscriptions"`
-			Enabled       bool     `json:"enabled"`
-			Interval      string   `json:"interval"` // e.g. "1h", "30m"
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			writeJSON(w, map[string]any{"error": "请求格式错误"})
-			return
-		}
-
-		// Parse interval
-		interval, err := time.ParseDuration(req.Interval)
-		if err != nil || interval < 5*time.Minute {
-			interval = 1 * time.Hour // default
-		}
-
-		previousURLs, _, _ := s.subscriptionConfigSnapshot()
-
-		// Clean URLs
-		var cleanURLs []string
-		for _, u := range req.Subscriptions {
-			u = strings.TrimSpace(u)
-			if u != "" {
-				cleanURLs = append(cleanURLs, u)
-			}
-		}
-		for _, addedURL := range subscriptionAddedURLs(previousURLs, cleanURLs) {
-			if err := s.setCurrentProjectSubscriptionIncluded(addedURL, true, cleanURLs); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": err.Error()})
-				return
-			}
-		}
-
-		// Persist shared URLs independently from this project's refresh schedule.
-		sharedLock := s.sharedSourceLock()
-		sharedLock.Lock()
-		shared := s.sharedSourceConfig()
-		if shared == nil {
-			sharedLock.Unlock()
-			w.WriteHeader(http.StatusServiceUnavailable)
-			writeJSON(w, map[string]any{"error": "共享订阅配置未初始化"})
-			return
-		}
-		shared.Subscriptions = cleanURLs
-		shared.PruneDisabledSubscriptions()
-		if err := shared.SaveSettings(); err != nil {
-			sharedLock.Unlock()
-			w.WriteHeader(http.StatusInternalServerError)
-			writeJSON(w, map[string]any{"error": fmt.Sprintf("保存共享订阅配置失败: %v", err)})
-			return
-		}
-		sharedLock.Unlock()
-
-		s.cfgMu.Lock()
-		if s.cfgSrc != nil {
-			s.cfgSrc.SubscriptionRefresh.Enabled = req.Enabled
-			s.cfgSrc.SubscriptionRefresh.Interval = interval
-			if err := s.cfgSrc.SaveSettings(); err != nil {
-				s.cfgMu.Unlock()
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": fmt.Sprintf("保存配置失败: %v", err)})
-				return
-			}
-		}
-		s.cfgMu.Unlock()
-
-		// Hot-reload subscription manager and wait for refresh to complete
-		if s.subRefresher != nil {
-			effectiveURLs := s.effectiveSubscriptionURLs(cleanURLs)
-			refreshURLs := subscriptionAddedURLs(previousURLs, cleanURLs)
-			effectiveSet := make(map[string]struct{}, len(effectiveURLs))
-			for _, rawURL := range effectiveURLs {
-				effectiveSet[rawURL] = struct{}{}
-			}
-			selectedRefreshURLs := make([]string, 0, len(refreshURLs))
-			for _, rawURL := range refreshURLs {
-				if _, included := effectiveSet[rawURL]; included {
-					selectedRefreshURLs = append(selectedRefreshURLs, rawURL)
-				}
-			}
-			var refreshErr error
-			if len(selectedRefreshURLs) > 0 && !subscriptionListRemovesURLs(previousURLs, cleanURLs) {
-				refreshErr = s.subRefresher.UpdateConfigAndRefreshSelected(effectiveURLs, req.Enabled, interval, selectedRefreshURLs)
-			} else {
-				refreshErr = s.subRefresher.UpdateConfigAndRefresh(effectiveURLs, req.Enabled, interval)
-			}
-			if refreshErr != nil {
-				// Config was saved but refresh failed — report partial success
-				writeJSON(w, map[string]any{
-					"message":       fmt.Sprintf("订阅配置已保存，但刷新失败: %v", refreshErr),
-					"subscriptions": cleanURLs,
-					"enabled":       req.Enabled,
-					"interval":      interval.String(),
-					"refresh_error": refreshErr.Error(),
-				})
-				return
-			}
-		}
-		if s.projects != nil && !s.catalogOnly {
-			if err := s.projects.ReloadSharedSources(r.Context()); err != nil {
-				writeJSON(w, map[string]any{
-					"message":             "订阅配置已保存，但部分项目重载失败",
-					"subscriptions":       cleanURLs,
-					"shared_reload_error": err.Error(),
-				})
-				return
-			}
-		}
-
-		status := SubscriptionStatus{}
-		if s.subRefresher != nil {
-			status = s.subRefresher.Status()
-		}
-		writeJSON(w, map[string]any{
-			"message":       "订阅配置已更新并生效",
-			"subscriptions": cleanURLs,
-			"enabled":       req.Enabled,
-			"interval":      interval.String(),
-			"node_count":    status.NodeCount,
-		})
-
-	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if r.Method == http.MethodGet {
+		writeJSON(w, s.subscriptionManagementPayload())
+		return
 	}
-}
-
-func subscriptionAddedURLs(previous, current []string) []string {
-	present := make(map[string]struct{}, len(previous))
-	for _, rawURL := range previous {
-		present[rawURL] = struct{}{}
+	if r.Method == http.MethodPut {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"error": "请通过 /api/subscriptions 为每条订阅设置 auto_update 和 refresh_interval"})
+		return
 	}
-	seen := make(map[string]struct{}, len(current))
-	added := make([]string, 0)
-	for _, rawURL := range current {
-		if _, ok := present[rawURL]; ok {
-			continue
-		}
-		if _, ok := seen[rawURL]; ok {
-			continue
-		}
-		seen[rawURL] = struct{}{}
-		added = append(added, rawURL)
-	}
-	return added
-}
-
-func subscriptionListRemovesURLs(previous, current []string) bool {
-	present := make(map[string]struct{}, len(current))
-	for _, rawURL := range current {
-		present[rawURL] = struct{}{}
-	}
-	for _, rawURL := range previous {
-		if _, ok := present[rawURL]; !ok {
-			return true
-		}
-	}
-	return false
+	w.WriteHeader(http.StatusMethodNotAllowed)
 }
 
 type subscriptionMutationRequest struct {
-	Upstream     *UpstreamMutation `json:"upstream,omitempty"`
-	URL          string            `json:"url"`
-	OriginalURL  string            `json:"original_url"`
-	Enabled      *bool             `json:"enabled,omitempty"`
-	DeleteGlobal *bool             `json:"delete_global,omitempty"`
-	Scope        string            `json:"scope,omitempty"`
+	AutoUpdate      *bool             `json:"auto_update,omitempty"`
+	RefreshInterval *string           `json:"refresh_interval,omitempty"`
+	Upstream        *UpstreamMutation `json:"upstream,omitempty"`
+	URL             string            `json:"url"`
+	OriginalURL     string            `json:"original_url"`
+	Enabled         *bool             `json:"enabled,omitempty"`
+	DeleteGlobal    *bool             `json:"delete_global,omitempty"`
+	SkipUnchanged   bool              `json:"skip_unchanged,omitempty"`
+	Scope           string            `json:"scope,omitempty"`
 	// Projects optionally binds a newly added global subscription to a specific
 	// set of projects. A nil value leaves every project's membership untouched,
 	// while a non-nil value is authoritative: listed projects are attached and
-	// all others are explicitly detached.
+	// all others are explicitly detached. PATCH only adds the listed projects.
 	Projects *[]string `json:"projects,omitempty"`
 }
 
@@ -3767,7 +3585,7 @@ type subscriptionMembership struct {
 	exclude []string
 }
 
-func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval time.Duration, globalScope bool, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, upstream *UpstreamMutation, refreshURLs ...string) (resultErr error) {
+func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval time.Duration, globalScope bool, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, upstream *UpstreamMutation, scheduleURL string, schedule *config.SubscriptionUpdateConfig, refreshURLs ...string) (resultErr error) {
 	urls = append([]string(nil), urls...)
 	var restoreRouting func() error
 	if upstream != nil {
@@ -3790,6 +3608,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 	}
 	previousURLs := append([]string(nil), shared.Subscriptions...)
 	previousDisabled := append([]string(nil), shared.DisabledSubscriptions...)
+	previousSchedules := config.CloneSubscriptionUpdates(shared.SubscriptionUpdates)
 	defer func() {
 		if resultErr == nil || committed || restoreRouting == nil {
 			return
@@ -3797,6 +3616,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 		sharedLock.Lock()
 		shared.Subscriptions = previousURLs
 		shared.DisabledSubscriptions = previousDisabled
+		shared.SubscriptionUpdates = config.CloneSubscriptionUpdates(previousSchedules)
 		restoreSharedErr := shared.SaveSettings()
 		sharedLock.Unlock()
 		resultErr = errors.Join(resultErr, restoreSharedErr, restoreRouting(), s.projects.ReloadSharedSources(context.Background()))
@@ -3815,19 +3635,38 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 			shared.SetSubscriptionEnabled(referenceNewURL, false)
 		}
 	}
+	if referenceOldURL != "" && referenceOldURL != referenceNewURL {
+		if setting, ok := shared.SubscriptionUpdates[referenceOldURL]; ok && referenceNewURL != "" {
+			shared.SubscriptionUpdates[referenceNewURL] = setting
+		}
+		delete(shared.SubscriptionUpdates, referenceOldURL)
+	}
+	if schedule != nil {
+		if shared.SubscriptionUpdates == nil {
+			shared.SubscriptionUpdates = make(map[string]config.SubscriptionUpdateConfig)
+		}
+		shared.SubscriptionUpdates[scheduleURL] = *schedule
+	}
+	shared.PruneSubscriptionUpdates()
+	schedules := config.CloneSubscriptionUpdates(shared.SubscriptionUpdates)
 	shared.PruneDisabledSubscriptions()
 	if err := shared.SaveSettings(); err != nil {
 		shared.Subscriptions = previousURLs
 		shared.DisabledSubscriptions = previousDisabled
+		shared.SubscriptionUpdates = config.CloneSubscriptionUpdates(previousSchedules)
 		sharedLock.Unlock()
 		return fmt.Errorf("保存共享订阅配置失败: %w", err)
 	}
 	sharedLock.Unlock()
+	if s.subRefresher != nil {
+		s.subRefresher.UpdateSchedules(schedules)
+	}
 	if referenceOldURL != "" && s.projects != nil {
 		if err := s.projects.RewriteSharedSubscriptionReferences(referenceOldURL, referenceNewURL); err != nil {
 			sharedLock.Lock()
 			shared.Subscriptions = previousURLs
 			shared.DisabledSubscriptions = previousDisabled
+			shared.SubscriptionUpdates = config.CloneSubscriptionUpdates(previousSchedules)
 			rollbackErr := shared.SaveSettings()
 			sharedLock.Unlock()
 			return errors.Join(fmt.Errorf("更新项目订阅关联失败: %w", err), rollbackErr)
@@ -3841,6 +3680,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 			sharedLock.Lock()
 			shared.Subscriptions = previousURLs
 			shared.DisabledSubscriptions = previousDisabled
+			shared.SubscriptionUpdates = config.CloneSubscriptionUpdates(previousSchedules)
 			rollbackErr := shared.SaveSettings()
 			sharedLock.Unlock()
 			return errors.Join(fmt.Errorf("绑定项目订阅失败: %w", err), rollbackErr)
@@ -3858,7 +3698,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 	}
 	// Global mutations update the independent catalog and project membership,
 	// but never fetch a subscription implicitly. Fetching stays a manual catalog
-	// action or follows each project's own schedule.
+	// action or follows the schedule shared by that subscription.
 	if globalScope && s.projects != nil {
 		if s.catalogOnly {
 			if s.subRefresher != nil {
@@ -3875,8 +3715,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 		return errors.New("配置管理未启用")
 	}
 	s.cfgSrc.Subscriptions = append([]string(nil), effectiveURLs...)
-	s.cfgSrc.SubscriptionRefresh.Enabled = enabled
-	s.cfgSrc.SubscriptionRefresh.Interval = interval
+	s.cfgSrc.SubscriptionUpdates = config.CloneSubscriptionUpdates(schedules)
 	if err := s.cfgSrc.SaveSettings(); err != nil {
 		s.cfgMu.Unlock()
 		return fmt.Errorf("保存配置失败: %w", err)
@@ -3919,27 +3758,6 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 
 // The definition and route have committed, but the provider fetch failed.
 type subscriptionRefreshError struct{ error }
-
-func (s *Server) applySubscriptionSchedule(enabled bool, interval time.Duration) error {
-	urls, _, _ := s.subscriptionConfigSnapshot()
-	effectiveURLs := s.effectiveSubscriptionURLs(urls)
-	s.cfgMu.Lock()
-	if s.cfgSrc == nil {
-		s.cfgMu.Unlock()
-		return errors.New("配置管理未启用")
-	}
-	s.cfgSrc.SubscriptionRefresh.Enabled = enabled
-	s.cfgSrc.SubscriptionRefresh.Interval = interval
-	if err := s.cfgSrc.SaveSettings(); err != nil {
-		s.cfgMu.Unlock()
-		return fmt.Errorf("保存配置失败: %w", err)
-	}
-	s.cfgMu.Unlock()
-	if s.subRefresher != nil {
-		s.subRefresher.UpdateConfig(effectiveURLs, enabled, interval)
-	}
-	return nil
-}
 
 func projectUsesSubscription(settings ProjectRuntimeSettings, rawURL string) bool {
 	for _, excludedURL := range settings.ExcludedSubscriptions {
@@ -4065,7 +3883,7 @@ func (s *Server) subscriptionNodeStatsIndex() map[string]subscriptionNodeStats {
 }
 
 func (s *Server) subscriptionManagementPayload() map[string]any {
-	urls, enabled, interval := s.subscriptionConfigSnapshot()
+	urls, _, _ := s.subscriptionConfigSnapshot()
 	effectiveURLs := s.effectiveSubscriptionURLs(urls)
 	items := make([]SubscriptionInfo, 0)
 	globalItems := make([]SubscriptionInfo, 0, len(urls))
@@ -4089,9 +3907,8 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 		}
 	}
 	usage := s.subscriptionUsageByURL(urls)
-	// The shared catalog keeps no subscription state of its own, so after a
-	// restart it cannot explain a close until it refreshes. Project runtimes
-	// persist that state, so borrow their answer for the global view.
+	// Older catalog snapshots may lack lifecycle metadata. Fall back to project
+	// state when explaining a global close.
 	var projectClosed map[string]string
 	if s.catalogOnly {
 		projectClosed = s.projectSubscriptionClosedStatuses()
@@ -4100,6 +3917,14 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 	sharedLock.RLock()
 	shared := s.sharedSourceConfig()
 	for index := range items {
+		if shared != nil {
+			setting := shared.SubscriptionUpdate(items[index].URL)
+			items[index].AutoUpdate = setting.Enabled
+			items[index].RefreshInterval = setting.Interval.String()
+			if !setting.Enabled {
+				items[index].NextRefresh = time.Time{}
+			}
+		}
 		items[index].UsedByProjects = append([]string(nil), usage[items[index].URL]...)
 		// The gate is derived from the metadata rather than from Status, because
 		// a failed refresh replaces the visible status with "error" while the
@@ -4172,6 +3997,14 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 			// the close a project runtime has already observed.
 			item.BlockReason = SubscriptionStatusCloseReason(projectClosed[rawURL])
 		}
+		if shared != nil {
+			setting := shared.SubscriptionUpdate(rawURL)
+			item.AutoUpdate = setting.Enabled
+			item.RefreshInterval = setting.Interval.String()
+			if !setting.Enabled {
+				item.NextRefresh = time.Time{}
+			}
+		}
 		item.UsedByProjects = append([]string(nil), usage[rawURL]...)
 		globalItems = append(globalItems, item)
 	}
@@ -4191,8 +4024,7 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 	payload := map[string]any{
 		"items":         items,
 		"global_items":  globalItems,
-		"enabled":       enabled,
-		"interval":      interval.String(),
+		"subscriptions": urls,
 		"last_refresh":  status.LastRefresh,
 		"next_refresh":  status.NextRefresh,
 		"node_count":    status.NodeCount,
@@ -4268,6 +4100,33 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 				selected = append(selected, (*req.Projects)...)
 				req.Projects = &selected
 			}
+		}
+		var schedule *config.SubscriptionUpdateConfig
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			sharedLock := s.sharedSourceLock()
+			sharedLock.RLock()
+			current := config.SubscriptionUpdateConfig{Interval: config.DefaultSubscriptionUpdateInterval}
+			lookupURL := req.OriginalURL
+			if lookupURL == "" {
+				lookupURL = req.URL
+			}
+			if shared := s.sharedSourceConfig(); shared != nil {
+				current = shared.SubscriptionUpdate(lookupURL)
+			}
+			sharedLock.RUnlock()
+			if req.AutoUpdate != nil {
+				current.Enabled = *req.AutoUpdate
+			}
+			if req.RefreshInterval != nil {
+				parsed, err := time.ParseDuration(strings.TrimSpace(*req.RefreshInterval))
+				if err != nil || parsed < 5*time.Minute {
+					w.WriteHeader(http.StatusBadRequest)
+					writeJSON(w, map[string]any{"error": "更新间隔不能小于 5 分钟，例如 24h 或 30m"})
+					return
+				}
+				current.Interval = parsed
+			}
+			schedule = &current
 		}
 		var refreshURLs []string
 		var referenceOldURL, referenceNewURL string
@@ -4355,6 +4214,16 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			if s.hasProjectScope() && req.DeleteGlobal != nil {
 				deleteGlobal = *req.DeleteGlobal
 			}
+			if req.SkipUnchanged {
+				currentURLs := urls
+				if !deleteGlobal {
+					currentURLs = s.effectiveSubscriptionURLs(urls)
+				}
+				if !subscriptionURLExists(currentURLs, target) {
+					writeJSON(w, map[string]any{"skipped": true, "message": "订阅已删除或已移出"})
+					return
+				}
+			}
 			if !deleteGlobal {
 				found := false
 				for _, existing := range urls {
@@ -4397,10 +4266,29 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			urls = filtered
 			referenceOldURL = target
 		case http.MethodPatch:
+			if req.Projects != nil {
+				s.applySubscriptionToProjects(w, r, req, urls)
+				return
+			}
 			if req.URL == "" || req.Enabled == nil {
 				w.WriteHeader(http.StatusBadRequest)
 				writeJSON(w, map[string]any{"error": "缺少订阅地址或启用状态"})
 				return
+			}
+			if req.SkipUnchanged {
+				currentURLs := urls
+				if !globalScope {
+					currentURLs = s.effectiveSubscriptionURLs(urls)
+				}
+				if !subscriptionURLExists(currentURLs, req.URL) {
+					w.WriteHeader(http.StatusNotFound)
+					writeJSON(w, map[string]any{"error": "订阅不存在或已移出当前项目"})
+					return
+				}
+				if s.subscriptionEnabledInScope(req.URL, globalScope) == *req.Enabled {
+					writeJSON(w, map[string]any{"skipped": true, "message": "订阅已处于目标状态"})
+					return
+				}
 			}
 			// Enabling a subscription must honour the traffic/expiry rule on
 			// every scope. A global toggle writes the shared catalog directly,
@@ -4451,8 +4339,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			sharedLock := s.sharedSourceLock()
 			sharedLock.Lock()
 			if shared := s.sharedSourceConfig(); shared != nil {
-				// The shared list is a manual close by definition: the catalog has
-				// no automatic refresh, so nothing may reopen it on its own.
+				// This is an explicit manual close; automatic refreshes cannot lift it.
 				shared.SetSubscriptionEnabled(req.URL, *req.Enabled)
 				if err := shared.SaveSettings(); err != nil {
 					sharedLock.Unlock()
@@ -4479,7 +4366,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := s.applySubscriptionConfig(urls, enabled, interval, globalScope, referenceOldURL, referenceNewURL, membership, req.Upstream, refreshURLs...); err != nil {
+		if err := s.applySubscriptionConfig(urls, enabled, interval, globalScope, referenceOldURL, referenceNewURL, membership, req.Upstream, req.URL, schedule, refreshURLs...); err != nil {
 			var refreshOnly *subscriptionRefreshError
 			if req.Upstream != nil && !errors.As(err, &refreshOnly) {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -4495,44 +4382,27 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// The compatibility settings endpoint now requires a subscription URL.
 func (s *Server) handleSubscriptionSettings(w http.ResponseWriter, r *http.Request) {
-	if s.catalogOnly {
-		w.WriteHeader(http.StatusConflict)
-		writeJSON(w, map[string]any{"error": "全局目录不设置自动订阅计划，请手动更新订阅"})
-		return
-	}
 	if r.Method != http.MethodPut {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if s.enqueueAsyncMutation(w, r, TaskSpec{
-		Kind:      "subscription.settings.update",
-		ProjectID: s.projectID,
-		Message:   "正在保存订阅计划",
-	}, (*Server).handleSubscriptionSettings) {
-		return
-	}
 	var req struct {
-		Enabled  bool   `json:"enabled"`
-		Interval string `json:"interval"`
+		URL      string  `json:"url"`
+		Enabled  *bool   `json:"enabled"`
+		Interval *string `json:"interval"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.URL) == "" {
 		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, map[string]any{"error": "请求格式错误"})
+		writeJSON(w, map[string]any{"error": "请指定需要设置自动更新的订阅地址"})
 		return
 	}
-	interval, err := time.ParseDuration(strings.TrimSpace(req.Interval))
-	if err != nil || interval < 5*time.Minute {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, map[string]any{"error": "刷新间隔不能小于 5 分钟"})
-		return
-	}
-	if err := s.applySubscriptionSchedule(req.Enabled, interval); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, map[string]any{"error": err.Error()})
-		return
-	}
-	writeJSON(w, s.subscriptionManagementPayload())
+	body, _ := json.Marshal(subscriptionMutationRequest{URL: req.URL, OriginalURL: req.URL, AutoUpdate: req.Enabled, RefreshInterval: req.Interval, Scope: "global"})
+	clone := r.Clone(r.Context())
+	clone.Body = io.NopCloser(bytes.NewReader(body))
+	clone.ContentLength = int64(len(body))
+	s.handleSubscriptions(w, clone)
 }
 
 func (s *Server) handleManagedSubscriptionRefresh(w http.ResponseWriter, r *http.Request) {
@@ -4545,52 +4415,70 @@ func (s *Server) handleManagedSubscriptionRefresh(w http.ResponseWriter, r *http
 		writeJSON(w, map[string]any{"error": "订阅管理器未启用"})
 		return
 	}
-	if s.enqueueAsyncMutation(w, r, TaskSpec{
-		Kind:      "subscriptions.refresh",
-		ProjectID: s.projectID,
-		Message:   "正在刷新订阅",
-	}, (*Server).handleManagedSubscriptionRefresh) {
-		return
-	}
-	if len(s.subRefresher.Subscriptions()) == 0 {
-		writeJSON(w, s.subscriptionManagementPayload())
+	if s.enqueueAsyncMutation(w, r, TaskSpec{Kind: "subscriptions.refresh", ProjectID: s.projectID, Message: "正在刷新订阅"}, (*Server).handleManagedSubscriptionRefresh) {
 		return
 	}
 	var req struct {
-		URL string `json:"url"`
+		URL  string    `json:"url"`
+		URLs *[]string `json:"urls"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, map[string]any{"error": "请求格式错误"})
 		return
 	}
-	req.URL = strings.TrimSpace(req.URL)
-	var refreshErr error
-	if req.URL == "" {
-		refreshErr = s.subRefresher.RefreshNow()
-	} else {
-		urls, enabled, interval := s.subscriptionConfigSnapshot()
-		effectiveURLs := s.effectiveSubscriptionURLs(urls)
-		found := false
-		for _, configuredURL := range effectiveURLs {
-			if configuredURL == req.URL {
-				found = true
-				break
-			}
-		}
-		if !found {
-			w.WriteHeader(http.StatusNotFound)
-			writeJSON(w, map[string]any{"error": "订阅不存在"})
-			return
-		}
-		refreshErr = s.subRefresher.UpdateConfigAndRefreshSelected(effectiveURLs, enabled, interval, []string{req.URL})
+	urls, enabled, interval := s.subscriptionConfigSnapshot()
+	effectiveURLs := s.effectiveSubscriptionURLs(urls)
+	selected := effectiveURLs
+	if req.URLs != nil {
+		selected = *req.URLs
+	} else if strings.TrimSpace(req.URL) != "" {
+		selected = []string{req.URL}
 	}
-	if refreshErr != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, map[string]any{"error": refreshErr.Error()})
+	if req.URLs != nil && len(selected) == 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"error": "请至少选择一个订阅"})
 		return
 	}
-	writeJSON(w, s.subscriptionManagementPayload())
+	known := make(map[string]bool, len(effectiveURLs))
+	for _, rawURL := range effectiveURLs {
+		known[rawURL] = true
+	}
+	seen := make(map[string]bool, len(selected))
+	requested := make([]string, 0, len(selected))
+	for _, rawURL := range selected {
+		rawURL = strings.TrimSpace(rawURL)
+		if !known[rawURL] {
+			w.WriteHeader(http.StatusNotFound)
+			writeJSON(w, map[string]any{"error": "所选订阅不存在或不属于当前项目"})
+			return
+		}
+		if !seen[rawURL] {
+			requested = append(requested, rawURL)
+			seen[rawURL] = true
+		}
+	}
+	var refreshErr error
+	if len(requested) > 0 {
+		refreshErr = s.subRefresher.UpdateConfigAndRefreshSelected(effectiveURLs, enabled, interval, requested)
+	}
+	payload := s.subscriptionManagementPayload()
+	failed := make([]string, 0)
+	for _, item := range s.subRefresher.Subscriptions() {
+		if seen[item.URL] && item.LastError != "" {
+			failed = append(failed, item.URL)
+		}
+	}
+	if refreshErr != nil {
+		payload["refresh_error"] = refreshErr.Error()
+		if len(failed) == 0 {
+			failed = append(failed, requested...)
+		}
+	}
+	payload["success_count"] = len(requested) - len(failed)
+	payload["failed_count"] = len(failed)
+	payload["failed_urls"] = failed
+	writeJSON(w, payload)
 }
 
 // nodePayload is the JSON request body for node CRUD operations.

@@ -139,11 +139,12 @@ func (c *FetchCoordinator) Fetch(ctx context.Context, owner, rawURL string, maxA
 	c.mu.Unlock()
 
 	result := fetch(ctx)
+	result.info.LastRefresh = time.Now()
 	c.mu.Lock()
 	call.result = cloneSubscriptionFetchResult(result)
 	callbacks := make([]func(string), 0, len(c.subscribers))
 	if result.err == nil {
-		c.entries[rawURL] = coordinatedFetch{at: time.Now(), result: cloneSubscriptionFetchResult(result)}
+		c.entries[rawURL] = coordinatedFetch{at: result.info.LastRefresh, result: cloneSubscriptionFetchResult(result)}
 		for subscriberOwner, subscriber := range c.subscribers {
 			if _, participated := call.owners[subscriberOwner]; !participated {
 				callbacks = append(callbacks, subscriber.callback)
@@ -162,4 +163,32 @@ func (c *FetchCoordinator) Fetch(ctx context.Context, owner, rawURL string, maxA
 func cloneSubscriptionFetchResult(result subscriptionFetchResult) subscriptionFetchResult {
 	result.nodes = append([]config.NodeConfig(nil), result.nodes...)
 	return result
+}
+
+// restore seeds persisted catalog results before projects start, including
+// projects that were stopped when the last remote update completed.
+func (c *FetchCoordinator) restore(result subscriptionFetchResult) {
+	if c == nil || result.info.LastRefresh.IsZero() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current, ok := c.entries[result.url]; ok && !current.result.info.LastRefresh.Before(result.info.LastRefresh) {
+		return
+	}
+	c.entries[result.url] = coordinatedFetch{at: result.info.LastRefresh, result: cloneSubscriptionFetchResult(result)}
+}
+
+func (m *Manager) RestoreSharedFetches() {
+	if m.fetchCoordinator == nil {
+		return
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for rawURL, info := range m.items {
+		if info.Status != "active" && info.Status != "expired" && info.Status != "quota_exhausted" {
+			continue
+		}
+		m.fetchCoordinator.restore(subscriptionFetchResult{url: rawURL, info: info, nodes: m.nodeCache[rawURL], channel: info.FetchChannel})
+	}
 }

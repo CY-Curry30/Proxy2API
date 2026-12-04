@@ -3,6 +3,7 @@ package monitor
 import (
 	"time"
 
+	"Proxy2API/internal/config"
 	"Proxy2API/internal/state"
 )
 
@@ -48,11 +49,12 @@ type BackupWorkspace struct {
 // BackupShared carries the shared node/subscription catalog. For a project
 // scoped export it holds only the sources that project depends on.
 type BackupShared struct {
-	ConfigYAML                string   `json:"config_yaml,omitempty"`
-	Nodes                     []string `json:"nodes,omitempty"`
-	Subscriptions             []string `json:"subscriptions,omitempty"`
-	DisabledSubscriptions     []string `json:"disabled_subscriptions,omitempty"`
-	AutoDisabledSubscriptions []string `json:"auto_disabled_subscriptions,omitempty"`
+	SubscriptionUpdates       map[string]config.SubscriptionUpdateConfig `json:"subscription_updates,omitempty"`
+	ConfigYAML                string                                     `json:"config_yaml,omitempty"`
+	Nodes                     []string                                   `json:"nodes,omitempty"`
+	Subscriptions             []string                                   `json:"subscriptions,omitempty"`
+	DisabledSubscriptions     []string                                   `json:"disabled_subscriptions,omitempty"`
+	AutoDisabledSubscriptions []string                                   `json:"auto_disabled_subscriptions,omitempty"`
 	// SubscriptionCache is the raw .subscription-cache.json content of the
 	// shared catalog, so a restored install can resolve subscription nodes
 	// before its first successful refresh.

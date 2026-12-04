@@ -59,7 +59,7 @@ func (r *Registry) ExportBackup(ctx context.Context, projectID string, all bool)
 				},
 			},
 		}
-		shared, err := exportSharedCatalog(sharedCfg)
+		shared, err := r.exportSharedCatalog(sharedCfg)
 		if err != nil {
 			return bundle, err
 		}
@@ -104,9 +104,10 @@ func ctxErr(ctx context.Context) error {
 	}
 }
 
-func exportSharedCatalog(sharedCfg *config.Config) (*monitor.BackupShared, error) {
+func (r *Registry) exportSharedCatalog(sharedCfg *config.Config) (*monitor.BackupShared, error) {
 	shared := &monitor.BackupShared{
 		Subscriptions:             append([]string(nil), sharedCfg.Subscriptions...),
+		SubscriptionUpdates:       config.CloneSubscriptionUpdates(sharedCfg.SubscriptionUpdates),
 		DisabledSubscriptions:     append([]string(nil), sharedCfg.DisabledSubscriptions...),
 		AutoDisabledSubscriptions: append([]string(nil), sharedCfg.AutoDisabledSubscriptions...),
 	}
@@ -124,7 +125,17 @@ func exportSharedCatalog(sharedCfg *config.Config) (*monitor.BackupShared, error
 		shared.Nodes = append(shared.Nodes, node.URI)
 	}
 	if path := sharedCfg.FilePath(); path != "" {
-		if snapshot, err := state.LoadBackupSnapshot(path); err == nil {
+		var snapshot state.BackupSnapshot
+		var err error
+		r.catalog.mu.RLock()
+		store := r.catalog.stateStore
+		if store != nil {
+			snapshot, err = store.ExportSnapshot()
+		} else {
+			snapshot, err = state.LoadBackupSnapshot(path)
+		}
+		r.catalog.mu.RUnlock()
+		if err == nil {
 			shared.Subscription = snapshot.Subscription
 		} else {
 			log.Printf("[备份] 读取共享目录状态失败: %v", err)
@@ -142,6 +153,10 @@ func exportProjectSources(effective *config.Config) *monitor.BackupShared {
 		return shared
 	}
 	shared.Subscriptions = append([]string(nil), effective.Subscriptions...)
+	shared.SubscriptionUpdates = make(map[string]config.SubscriptionUpdateConfig, len(shared.Subscriptions))
+	for _, rawURL := range shared.Subscriptions {
+		shared.SubscriptionUpdates[rawURL] = effective.SubscriptionUpdate(rawURL)
+	}
 	for _, node := range effective.Nodes {
 		if node.Source == config.NodeSourceSubscription {
 			continue
@@ -690,6 +705,22 @@ func (r *Registry) importSharedBackup(shared monitor.BackupShared, full bool) (b
 			continue
 		}
 		cfg.Subscriptions = append(cfg.Subscriptions, rawURL)
+		changed = true
+	}
+	if cfg.SubscriptionUpdates == nil {
+		cfg.SubscriptionUpdates = make(map[string]config.SubscriptionUpdateConfig)
+	}
+	for rawURL, setting := range shared.SubscriptionUpdates {
+		if !containsString(cfg.Subscriptions, rawURL) {
+			continue
+		}
+		if _, exists := cfg.SubscriptionUpdates[rawURL]; exists {
+			continue
+		}
+		if setting.Interval < 5*time.Minute {
+			setting.Interval = config.DefaultSubscriptionUpdateInterval
+		}
+		cfg.SubscriptionUpdates[rawURL] = setting
 		changed = true
 	}
 	if full {
