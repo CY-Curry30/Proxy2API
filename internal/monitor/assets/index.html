@@ -1123,6 +1123,13 @@
 .project-select-option:hover, .project-select-option:focus-visible { background: var(--bg-hover); outline: none; }
 .project-select-option[aria-pressed=true] { background: color-mix(in srgb, var(--primary) 12%, var(--bg-panel)); color: var(--primary); }
 .project-select-option > span:first-child { flex: 1; min-width: 0; }
+/* The header selector starts with a search row sized like the project options. */
+.project-switcher .project-select-results { margin-top: 0; }
+.project-switcher .project-select-results > .project-search-field,
+.project-switcher .project-select-option { height: 38px; min-height: 38px; border-radius: 7px; }
+.project-switcher .project-select-results > .project-search-field { padding-inline: 10px; gap: 10px; }
+.project-switcher .project-search-field > input[type=search] { font: 13px/1.5 var(--font-ui); }
+.project-switcher .project-select-option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-select-empty { padding: 16px 8px; text-align: center; color: var(--text-muted); font: 12px/1.6 var(--font-ui); }
 .modal-backup .project-select-popup { position: static; width: 100%; max-width: none; margin-top: 6px; box-shadow: none; }
 @media (max-width: 760px) {
@@ -2881,6 +2888,10 @@
         search.setAttribute('aria-controls', results.id);
         for (const labelElement of Array.from(select.labels || [])) labelElement.htmlFor = trigger.id;
         enhanceProjectSearch(search);
+        if (select.id === 'projectSelect') {
+          results.prepend(search.closest('.project-search-field'));
+          popup.querySelector('.source-project-heading').remove();
+        }
         const close = (restoreFocus = false) => {
           popup.hidden = true;
           trigger.setAttribute('aria-expanded', 'false');
@@ -2897,7 +2908,7 @@
           search.focus();
         };
         widget.refreshOptions = () => {
-          results.replaceChildren();
+          results.querySelectorAll('.project-select-option').forEach(button => button.remove());
           for (const option of select.options) {
             if (option.disabled || !matchesProjectSearch(option.text + '\n' + option.value, search.value)) continue;
             const button = document.createElement('button');
@@ -2927,7 +2938,7 @@
             });
             results.append(button);
           }
-          widget.querySelector('.project-select-empty').hidden = results.childElementCount > 0;
+          widget.querySelector('.project-select-empty').hidden = results.querySelector('.project-select-option') !== null;
           syncProjectSearch(search);
         };
         trigger.addEventListener('click', () => popup.hidden ? open() : close());
@@ -2938,7 +2949,7 @@
         widget.addEventListener('keydown', event => {
           if (event.isComposing || event.keyCode === 229 || popup.hidden) return;
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
-          const buttons = Array.from(results.querySelectorAll('button'));
+          const buttons = Array.from(results.querySelectorAll('.project-select-option'));
           const index = buttons.indexOf(document.activeElement);
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
             event.preventDefault();
@@ -2963,7 +2974,7 @@
       trigger.title = label;
       // An open search must survive periodic project-list refreshes.
       if (widget.querySelector('.project-select-popup').hidden) widget.refreshOptions();
-      else if (!widget.querySelector('.project-select-results').contains(document.activeElement)) widget.refreshOptions();
+      else if (!widget.querySelector('.project-select-results').contains(document.activeElement?.closest('.project-select-option'))) widget.refreshOptions();
     }
 
     function renderProjectSelector() {
