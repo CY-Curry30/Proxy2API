@@ -239,7 +239,7 @@
     .project-config-item { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(0, 1.2fr); gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border-light); }
     .project-config-item:last-child { border-bottom: 0; }
     .project-config-item dt { color: var(--text-muted); font-size: 12px; }
-    .project-config-item dd { min-width: 0; margin: 0; color: var(--text-main); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; text-align: right; }
+    .project-config-item dd { min-width: 0; margin: 0; color: var(--text-main); font-family: var(--font-mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     .project-management-empty { padding: 48px 20px; color: var(--text-muted); text-align: center; }
     @media (max-width: 1080px) {
       .project-management-grid { grid-template-columns: 1fr; }
@@ -418,18 +418,19 @@
       display: grid;
       /* auto-fit keeps every stat panel the same width when a panel is hidden
          (e.g. 小黑屋 outside project scope) instead of leaving an empty cell. */
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
       gap: 16px;
       margin-bottom: 24px;
     }
-    @media (max-width: 1200px) {
-      .overview-grid { grid-template-columns: repeat(3, 1fr); }
-    }
-    @media (max-width: 768px) {
-      .overview-grid { grid-template-columns: repeat(2, 1fr); }
+    #dashboardTab > .overview-grid {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: clamp(2px, .8vw, 12px);
+      padding-block: 4px;
     }
     .stat-panel {
-      display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px;
+      display: flex; flex-wrap: wrap; align-items: center; align-content: start; column-gap: 10px; min-width: 0; container-type: inline-size;
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -441,9 +442,15 @@
       transform: translateY(-2px);
       box-shadow: var(--shadow-md);
     }
-    .stat-title { font-size: 12px; color: var(--text-muted); margin-bottom: 0; text-transform: uppercase; font-weight: 600; }
-    .stat-value { font-size: 28px; font-weight: 300; font-family: var(--font-mono); min-width: 0; overflow-wrap: anywhere; }
-    .stat-sub { grid-column: 1 / -1; font-size: 12px; color: var(--success); margin-top: 4px; display: flex; justify-content: space-between;}
+    .stat-title { white-space: nowrap; font-size: 12px; color: var(--text-muted); margin-bottom: 0; text-transform: uppercase; font-weight: 600; }
+    .stat-value { font-size: clamp(20px, 15cqi, 28px); font-weight: 300; font-family: var(--font-mono); max-width: 100%; white-space: nowrap; overflow-x: auto; }
+    .stat-sub { flex-basis: 100%; font-size: 12px; color: var(--success); margin-top: 4px; display: flex; justify-content: space-between;}
+
+    #dashboardTab .stat-panel { padding: clamp(3px, .8vw, 12px); column-gap: 6px; row-gap: 2px; }
+    #dashboardTab :is(.stat-title, .stat-sub) {
+      display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #dashboardTab .stat-value { flex-shrink: 0; margin-left: auto; text-align: right; overflow: visible; }
 
     /* Table */
     .panel {
@@ -479,6 +486,8 @@
       padding: 12px 16px;
       border-bottom: 1px solid var(--border);
       font-size: 13px;
+      /* Keep each value and its badges together; separate fields may use their own blocks. */
+      white-space: nowrap;
     }
     tr:hover { background: rgba(100,100,100,0.02); }
 
@@ -632,14 +641,14 @@
       display: none; padding: 10px 0; border-top: 1px solid var(--border-light); border-bottom: 1px solid var(--border-light);
     }
     .port-availability.show { display: block; }
-    .port-usage-list { display: grid; gap: 5px; }
-    .port-usage-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 11px; line-height: 1.5; }
+    .port-usage-list { display: grid; gap: 5px; overflow-x: auto; }
+    .port-usage-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; font-size: 11px; line-height: 1.5; }
     .port-usage-name { flex: 0 0 auto; color: var(--text-main); font-weight: 600; }
-    .port-usage-ranges { min-width: 0; color: var(--text-muted); font-family: var(--font-mono); overflow-wrap: anywhere; }
+    .port-usage-ranges { min-width: 0; color: var(--text-muted); font-family: var(--font-mono); }
     .port-field-hint { min-height: 16px; color: var(--text-muted); font-size: 11px; line-height: 1.45; }
     .port-field-hint.available { color: var(--success); }
     .port-field-hint.conflict { color: var(--error); }
-    .subscription-block-hint { margin-top: 6px; max-width: 260px; color: var(--error); font-size: 11px; line-height: 1.45; }
+    .subscription-block-hint { margin-top: 6px; color: var(--error); font-size: 11px; line-height: 1.45; }
     .setting-input.port-conflict { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }
     .checkbox-row {
       display: flex; align-items: center; gap: 10px;
@@ -727,7 +736,7 @@
     .selection-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
     .subscription-batch-actions .btn { white-space: nowrap; }
     .subscription-batch-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
-    .subscription-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .subscription-actions { display: flex; gap: 6px; flex-wrap: nowrap; }
     .global-subscriptions th, .global-subscriptions td { padding-inline: 8px; white-space: nowrap; }
     .global-subscriptions .subscription-source { width: 20%; min-width: 9em; max-width: 0; }
     .global-subscriptions .subscription-projects { width: 12%; min-width: 6em; max-width: 0; }
@@ -735,7 +744,6 @@
     .global-subscriptions .subscription-traffic, .global-subscriptions .traffic-usage-compact { width: auto; min-width: 0; }
     .global-subscriptions .subscription-actions { flex-wrap: nowrap; gap: 4px; }
     .global-subscriptions .subscription-actions .btn { padding-inline: 7px; }
-    .global-subscriptions .subscription-block-hint { white-space: normal; }
     @media (max-width: 760px) {
       .sidebar { width: 112px; flex: 0 0 112px; }
       .brand { padding: 0 10px; gap: 6px; font-size: 12px; }
@@ -992,7 +1000,7 @@
   flex: 0 1 auto; width: fit-content; max-width: 100%; padding: 6px 12px;
   border-color: var(--border); background: var(--bg-input);
 }
-.source-projects .checkbox-row > span { min-width: 0; }
+.source-projects .checkbox-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-projects .checkbox-row:has(:disabled) { cursor: default; }
 .source-project-actions { margin-top: 6px; }
 .source-link {
@@ -1122,14 +1130,13 @@
 }
 .project-select-option:hover, .project-select-option:focus-visible { background: var(--bg-hover); outline: none; }
 .project-select-option[aria-pressed=true] { background: color-mix(in srgb, var(--primary) 12%, var(--bg-panel)); color: var(--primary); }
-.project-select-option > span:first-child { flex: 1; min-width: 0; }
+.project-select-option > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The header selector starts with a search row sized like the project options. */
 .project-switcher .project-select-results { margin-top: 0; }
 .project-switcher .project-select-results > .project-search-field,
 .project-switcher .project-select-option { height: 38px; min-height: 38px; border-radius: 7px; }
 .project-switcher .project-select-results > .project-search-field { padding-inline: 10px; gap: 10px; }
 .project-switcher .project-search-field > input[type=search] { font: 13px/1.5 var(--font-ui); }
-.project-switcher .project-select-option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-select-empty { padding: 16px 8px; text-align: center; color: var(--text-muted); font: 12px/1.6 var(--font-ui); }
 .modal-backup .project-select-popup { position: static; width: 100%; max-width: none; margin-top: 6px; box-shadow: none; }
 @media (max-width: 760px) {
@@ -1339,12 +1346,12 @@
           </div>
           <div class="stat-panel">
             <div class="stat-title">异常/拉黑</div>
-            <div class="stat-value" style="color: var(--error);" id="blacklistedNodes">0</div>
+            <div class="stat-value" style="color: var(--warning);" id="blacklistedNodes">0</div>
             <div class="stat-sub">不可用节点</div>
           </div>
           <div class="stat-panel" id="quarantineStatPanel">
             <div class="stat-title">小黑屋</div>
-            <div class="stat-value" style="color: var(--warning);" id="quarantinedNodes">0</div>
+            <div class="stat-value" style="color: var(--error);" id="quarantinedNodes">0</div>
             <div class="stat-sub">手动关入 · 需手动释放</div>
           </div>
           <div class="stat-panel">
@@ -2547,6 +2554,41 @@
     let trafficTime = [];
     let projectTrafficData = null;
 
+    // Fit whole values to equal-width dashboard cards after data or layout changes.
+    (function initDashboardStatSizing() {
+      const grid = document.querySelector('#dashboardTab > .overview-grid');
+      const values = Array.from(grid.querySelectorAll('.stat-value'), element => ({
+        element, maxSize: parseFloat(element.style.fontSize) || 28
+      }));
+      const measure = document.createElement('canvas').getContext('2d');
+      let pending = false;
+      function scheduleFit() {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          for (const {element, maxSize} of values) {
+            const panel = element.closest('.stat-panel');
+            const panelStyle = getComputedStyle(panel);
+            const available = panel.clientWidth - parseFloat(panelStyle.paddingLeft) - parseFloat(panelStyle.paddingRight) - 1;
+            if (available <= 0) continue;
+            const style = getComputedStyle(element);
+            measure.font = style.fontWeight + ' ' + maxSize + 'px ' + style.fontFamily;
+            const width = measure.measureText(element.textContent.trim()).width;
+            element.style.fontSize = Math.min(maxSize, maxSize * available / Math.max(width, 1)) + 'px';
+          }
+          grid.querySelectorAll('.stat-title, .stat-sub').forEach(element => {
+            element.title = element.textContent.trim();
+          });
+        });
+      }
+      const resizeObserver = new ResizeObserver(scheduleFit);
+      values.forEach(({element}) => resizeObserver.observe(element.closest('.stat-panel')));
+      new MutationObserver(scheduleFit).observe(grid, {subtree: true, childList: true, characterData: true});
+      document.fonts.ready.then(scheduleFit);
+      scheduleFit();
+    })();
+
     // Resize observer for charts
     window.addEventListener('resize', () => {
       regionMapChartInst && regionMapChartInst.resize();
@@ -2914,6 +2956,7 @@
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'project-select-option';
+            button.title = option.text;
             button.setAttribute('aria-pressed', String(option.selected));
             const name = document.createElement('span');
             name.textContent = option.text;
@@ -3105,7 +3148,7 @@
           <strong>${escapeHtml(project.name)}</strong>
           <span class="badge ${statusView[0]}">${statusView[1]}</span>
         </div>
-        <dl class="project-config-list">${configItems.map(item => `<div class="project-config-item"><dt>${escapeHtml(item[0])}</dt><dd>${escapeHtml(item[1])}</dd></div>`).join('')}</dl>`;
+        <dl class="project-config-list">${configItems.map(item => `<div class="project-config-item"><dt>${escapeHtml(item[0])}</dt><dd title="${escapeHtml(item[1])}">${escapeHtml(item[1])}</dd></div>`).join('')}</dl>`;
     }
 
     function toggleProjectSelection(projectID, checked) {
@@ -6465,7 +6508,7 @@
     function sourceProjectOption(project, checked, suffix = '', disabled = false) {
       const name = project.name || project.id;
       const searchText = (name + '\n' + project.id).toLowerCase();
-      return `<label class="checkbox-row" title="${escapeHtml(project.id)}" data-search="${escapeHtml(searchText)}">
+      return `<label class="checkbox-row" title="${escapeHtml(name + suffix)} (${escapeHtml(project.id)})" data-search="${escapeHtml(searchText)}">
         <input type="checkbox" value="${escapeHtml(project.id)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         <span>${escapeHtml(name + suffix)}</span>
       </label>`;
