@@ -425,9 +425,10 @@
     .stat-panel {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr) 32px minmax(0, 1fr);
+      grid-template-rows: 18px minmax(0, 1fr);
+      row-gap: 14px;
       min-width: 0;
-      height: 104px;
+      height: 88px;
       padding: clamp(3px, .8vw, 12px);
       background: var(--bg-panel);
       border: 1px solid var(--border);
@@ -436,20 +437,24 @@
       transition: box-shadow 0.2s;
     }
     .stat-panel:hover { box-shadow: var(--shadow-md); }
+    .stat-header {
+      display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+      align-items: center; gap: 4px; min-width: 0;
+    }
     .stat-title, .stat-sub {
       min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       font-size: 12px;
     }
-    .stat-title { grid-row: 1; align-self: start; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+    .stat-title { color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+    .stat-title:only-child { grid-column: 1 / -1; }
     .stat-value {
       --stat-value-size: 28px;
-      grid-row: 2; align-self: center; justify-self: end;
+      grid-row: 2; align-self: end; justify-self: end;
       min-width: 0; max-width: 100%; font-size: var(--stat-value-size); line-height: 1;
       font-weight: 300; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
       text-align: right; white-space: nowrap;
     }
-    .stat-value[data-value-format] { --stat-value-size: 22px; }
-    .stat-sub { grid-row: 3; align-self: end; color: var(--success); }
+    .stat-sub { justify-self: end; text-align: right; font-size: 11px; color: var(--success); }
 
     /* Table */
     .panel {
@@ -1328,39 +1333,53 @@
       <div id="dashboardTab" class="tab-content active">
         <div class="overview-grid">
           <div class="stat-panel">
-            <div class="stat-title">总节点数</div>
+            <div class="stat-header">
+              <div class="stat-title">总节点数</div>
+              <div class="stat-sub" id="subscriptionStatus"></div>
+            </div>
             <div class="stat-value" id="totalNodes">0</div>
-            <div class="stat-sub" id="subscriptionStatus"></div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">健康在线</div>
+            <div class="stat-header">
+              <div class="stat-title">健康在线</div>
+              <div class="stat-sub">Active & Ready</div>
+            </div>
             <div class="stat-value" style="color: var(--success);" id="healthyNodes">0</div>
-            <div class="stat-sub">Active & Ready</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title" id="activeConnectionsTitle">活跃连接数</div>
+            <div class="stat-header">
+              <div class="stat-title" id="activeConnectionsTitle">活跃连接数</div>
+              <div class="stat-sub" id="activeConnectionsSub">当前建立会话</div>
+            </div>
             <div class="stat-value" style="color: var(--primary);" id="activeConnections">0</div>
-            <div class="stat-sub" id="activeConnectionsSub">当前建立会话</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">异常/拉黑</div>
+            <div class="stat-header">
+              <div class="stat-title">异常/拉黑</div>
+              <div class="stat-sub">不可用节点</div>
+            </div>
             <div class="stat-value" style="color: var(--warning);" id="blacklistedNodes">0</div>
-            <div class="stat-sub">不可用节点</div>
           </div>
           <div class="stat-panel" id="quarantineStatPanel">
-            <div class="stat-title">小黑屋</div>
+            <div class="stat-header">
+              <div class="stat-title">小黑屋</div>
+              <div class="stat-sub">手动关入 · 需手动释放</div>
+            </div>
             <div class="stat-value" style="color: var(--error);" id="quarantinedNodes">0</div>
-            <div class="stat-sub">手动关入 · 需手动释放</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title" id="liveUpTitle">↑ 上行速率</div>
+            <div class="stat-header">
+              <div class="stat-title" id="liveUpTitle">↑ 上行速率</div>
+              <div class="stat-sub" id="liveUpSub">实时上传</div>
+            </div>
             <div class="stat-value" data-value-format="rate" style="color: #3b82f6;" id="liveUpSpeed">0 B/s</div>
-            <div class="stat-sub" id="liveUpSub">实时上传</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title" id="liveDownTitle">↓ 下行速率</div>
+            <div class="stat-header">
+              <div class="stat-title" id="liveDownTitle">↓ 下行速率</div>
+              <div class="stat-sub" id="liveDownSub">实时下载</div>
+            </div>
             <div class="stat-value" data-value-format="rate" style="color: #10b981;" id="liveDownSpeed">0 B/s</div>
-            <div class="stat-sub" id="liveDownSub">实时下载</div>
           </div>
         </div>
 
@@ -1596,32 +1615,43 @@
       <div id="debugTab" class="tab-content">
         <div class="overview-grid">
           <div class="stat-panel">
-            <div class="stat-title">累计拨号次数</div>
+            <div class="stat-header">
+              <div class="stat-title">累计拨号次数</div>
+            </div>
             <div class="stat-value" id="debugTotalCalls">0</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">累计拨号成功次数</div>
+            <div class="stat-header">
+              <div class="stat-title">累计拨号成功次数</div>
+            </div>
             <div class="stat-value" style="color: var(--success);" id="debugTotalSuccess">0</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">累计拨号成功率</div>
+            <div class="stat-header">
+              <div class="stat-title">累计拨号成功率</div>
+            </div>
             <div class="stat-value" style="color: var(--primary);" id="debugSuccessRate">—</div>
-            <div class="stat-sub" style="color: var(--text-muted);">当前项目 · 不含连接后的业务响应</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">上传流量</div>
+            <div class="stat-header">
+              <div class="stat-title">上传流量</div>
+              <div class="stat-sub" style="color: var(--text-muted);">累计上行</div>
+            </div>
             <div class="stat-value" data-value-format="bytes" style="color: #3b82f6;" id="debugTotalUpload">0 B</div>
-            <div class="stat-sub" style="color: var(--text-muted);">累计上行</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">下载流量</div>
+            <div class="stat-header">
+              <div class="stat-title">下载流量</div>
+              <div class="stat-sub" style="color: var(--text-muted);">累计下行</div>
+            </div>
             <div class="stat-value" data-value-format="bytes" style="color: #10b981;" id="debugTotalDownload">0 B</div>
-            <div class="stat-sub" style="color: var(--text-muted);">累计下行</div>
           </div>
           <div class="stat-panel">
-            <div class="stat-title">总流量</div>
+            <div class="stat-header">
+              <div class="stat-title">总流量</div>
+              <div class="stat-sub" style="color: var(--text-muted);">上行 + 下行合计</div>
+            </div>
             <div class="stat-value" data-value-format="bytes" style="color: #8b5cf6;" id="debugTotalTraffic">0 B</div>
-            <div class="stat-sub" style="color: var(--text-muted);">上行 + 下行合计</div>
           </div>
         </div>
 
@@ -2552,14 +2582,12 @@
     let trafficTime = [];
     let projectTrafficData = null;
 
-    // Reserve room for complete units, keeping live values steady as they update.
+    // Fit the displayed value only; the grid keeps card dimensions stable.
     (function initStatSizing() {
       const grids = document.querySelectorAll('.overview-grid');
       const values = Array.from(document.querySelectorAll('.overview-grid .stat-value'), element => ({
-        element, panel: element.closest('.stat-panel'), format: element.dataset.valueFormat || ''
+        element, panel: element.closest('.stat-panel')
       }));
-      const samples = {rate: '1023.99 MB/s', bytes: '1023.99 TB'};
-      const reservedWidths = new Map();
       const measure = document.createElement('canvas').getContext('2d');
       let pending = false;
       function scheduleFit() {
@@ -2567,25 +2595,18 @@
         pending = true;
         requestAnimationFrame(() => {
           pending = false;
-          const sizes = values.map(({element, panel, format}) => {
+          const sizes = values.map(({element, panel}) => {
             const panelStyle = getComputedStyle(panel);
             const available = panel.clientWidth - parseFloat(panelStyle.paddingLeft) - parseFloat(panelStyle.paddingRight) - 1;
             if (available <= 0) return null;
             const style = getComputedStyle(element);
             const maxSize = parseFloat(style.getPropertyValue('--stat-value-size'));
             measure.font = style.fontWeight + ' ' + maxSize + 'px ' + style.fontFamily;
-            let width = measure.measureText(element.textContent.trim()).width;
-            if (format) {
-              // Share the widest required slot across related values; never bounce
-              // back to a larger font when a rate drops or switches units.
-              width = Math.max(width, measure.measureText(samples[format]).width, reservedWidths.get(format) || 0);
-              reservedWidths.set(format, width);
-            }
-            return {element, format, available, maxSize, width};
+            const width = measure.measureText(element.textContent.trim()).width;
+            return {element, available, maxSize, width};
           }).filter(Boolean);
-          for (const {element, format, available, maxSize, width} of sizes) {
-            const required = format ? reservedWidths.get(format) : width;
-            element.style.fontSize = Math.min(maxSize, maxSize * available / Math.max(required, 1)) + 'px';
+          for (const {element, available, maxSize, width} of sizes) {
+            element.style.fontSize = Math.min(maxSize, maxSize * available / Math.max(width, 1)) + 'px';
           }
           grids.forEach(grid => grid.querySelectorAll('.stat-title, .stat-sub').forEach(element => {
             element.title = element.textContent.trim();
@@ -3932,10 +3953,10 @@
       document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
       document.getElementById(`${name}Tab`).classList.add('active');
       document.querySelector(`.nav-item[onclick="switchTab('${name}')"]`).classList.add('active');
-      // Hide project selector on project management, debug, and settings pages
+      // Hide project selector only on project management and settings pages
       const switcher = document.getElementById('projectSwitcher');
       if (switcher) {
-        switcher.style.display = (name === 'projects' || name === 'debug' || name === 'settings') ? 'none' : '';
+        switcher.style.display = (name === 'projects' || name === 'settings') ? 'none' : '';
       }
       if (name === 'dashboard') {
         setTimeout(updateDashboardCharts, 100);
