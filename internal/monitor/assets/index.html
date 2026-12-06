@@ -413,44 +413,43 @@
     .btn-danger { background: var(--error); border-color: var(--error); color: #fff; }
     .btn-sm { padding: 4px 10px; font-size: 11px; }
 
-    /* Dashboard Grid */
+    /* Shared overview cards: one row with dimensions independent of live values. */
     .overview-grid {
       display: grid;
-      /* auto-fit keeps every stat panel the same width when a panel is hidden
-         (e.g. 小黑屋 outside project scope) instead of leaving an empty cell. */
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-    #dashboardTab > .overview-grid {
-      grid-template-columns: none;
       grid-auto-flow: column;
       grid-auto-columns: minmax(0, 1fr);
       gap: clamp(2px, .8vw, 12px);
       padding-block: 4px;
+      margin-bottom: 24px;
     }
     .stat-panel {
-      display: flex; flex-wrap: wrap; align-items: center; align-content: start; column-gap: 10px; min-width: 0; container-type: inline-size;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) 32px minmax(0, 1fr);
+      min-width: 0;
+      height: 104px;
+      padding: clamp(3px, .8vw, 12px);
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 16px;
       box-shadow: var(--shadow-sm);
-      transition: transform 0.2s, box-shadow 0.2s;
+      transition: box-shadow 0.2s;
     }
-    .stat-panel:hover {
-      transform: translateY(-2px);
-      box-shadow: var(--shadow-md);
+    .stat-panel:hover { box-shadow: var(--shadow-md); }
+    .stat-title, .stat-sub {
+      min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      font-size: 12px;
     }
-    .stat-title { white-space: nowrap; font-size: 12px; color: var(--text-muted); margin-bottom: 0; text-transform: uppercase; font-weight: 600; }
-    .stat-value { font-size: clamp(20px, 15cqi, 28px); font-weight: 300; font-family: var(--font-mono); max-width: 100%; white-space: nowrap; overflow-x: auto; }
-    .stat-sub { flex-basis: 100%; font-size: 12px; color: var(--success); margin-top: 4px; display: flex; justify-content: space-between;}
-
-    #dashboardTab .stat-panel { padding: clamp(3px, .8vw, 12px); column-gap: 6px; row-gap: 2px; }
-    #dashboardTab :is(.stat-title, .stat-sub) {
-      display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    .stat-title { grid-row: 1; align-self: start; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+    .stat-value {
+      --stat-value-size: 28px;
+      grid-row: 2; align-self: center; justify-self: end;
+      min-width: 0; max-width: 100%; font-size: var(--stat-value-size); line-height: 1;
+      font-weight: 300; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+      text-align: right; white-space: nowrap;
     }
-    #dashboardTab .stat-value { flex-shrink: 0; margin-left: auto; text-align: right; overflow: visible; }
+    .stat-value[data-value-format] { --stat-value-size: 22px; }
+    .stat-sub { grid-row: 3; align-self: end; color: var(--success); }
 
     /* Table */
     .panel {
@@ -810,7 +809,6 @@
     .region-map-panel {
       height: 320px;
     }
-    @media (max-width: 520px) { .overview-grid { grid-template-columns: 1fr; } }
     .region-map-metrics { color: var(--text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
     .region-availability {
       width: 100%;
@@ -1356,13 +1354,13 @@
           </div>
           <div class="stat-panel">
             <div class="stat-title" id="liveUpTitle">↑ 上行速率</div>
-            <div class="stat-value" style="color: #3b82f6; font-size: 22px;" id="liveUpSpeed">0 B/s</div>
-            <div class="stat-sub" id="liveUpSub" style="color: var(--text-muted);">实时上传</div>
+            <div class="stat-value" data-value-format="rate" style="color: #3b82f6;" id="liveUpSpeed">0 B/s</div>
+            <div class="stat-sub" id="liveUpSub">实时上传</div>
           </div>
           <div class="stat-panel">
             <div class="stat-title" id="liveDownTitle">↓ 下行速率</div>
-            <div class="stat-value" style="color: #10b981; font-size: 22px;" id="liveDownSpeed">0 B/s</div>
-            <div class="stat-sub" id="liveDownSub" style="color: var(--text-muted);">实时下载</div>
+            <div class="stat-value" data-value-format="rate" style="color: #10b981;" id="liveDownSpeed">0 B/s</div>
+            <div class="stat-sub" id="liveDownSub">实时下载</div>
           </div>
         </div>
 
@@ -1612,17 +1610,17 @@
           </div>
           <div class="stat-panel">
             <div class="stat-title">上传流量</div>
-            <div class="stat-value" style="color: #3b82f6; font-size: 22px;" id="debugTotalUpload">0 B</div>
+            <div class="stat-value" data-value-format="bytes" style="color: #3b82f6;" id="debugTotalUpload">0 B</div>
             <div class="stat-sub" style="color: var(--text-muted);">累计上行</div>
           </div>
           <div class="stat-panel">
             <div class="stat-title">下载流量</div>
-            <div class="stat-value" style="color: #10b981; font-size: 22px;" id="debugTotalDownload">0 B</div>
+            <div class="stat-value" data-value-format="bytes" style="color: #10b981;" id="debugTotalDownload">0 B</div>
             <div class="stat-sub" style="color: var(--text-muted);">累计下行</div>
           </div>
           <div class="stat-panel">
             <div class="stat-title">总流量</div>
-            <div class="stat-value" style="color: #8b5cf6; font-size: 22px;" id="debugTotalTraffic">0 B</div>
+            <div class="stat-value" data-value-format="bytes" style="color: #8b5cf6;" id="debugTotalTraffic">0 B</div>
             <div class="stat-sub" style="color: var(--text-muted);">上行 + 下行合计</div>
           </div>
         </div>
@@ -2554,12 +2552,14 @@
     let trafficTime = [];
     let projectTrafficData = null;
 
-    // Fit whole values to equal-width dashboard cards after data or layout changes.
-    (function initDashboardStatSizing() {
-      const grid = document.querySelector('#dashboardTab > .overview-grid');
-      const values = Array.from(grid.querySelectorAll('.stat-value'), element => ({
-        element, maxSize: parseFloat(element.style.fontSize) || 28
+    // Reserve room for complete units, keeping live values steady as they update.
+    (function initStatSizing() {
+      const grids = document.querySelectorAll('.overview-grid');
+      const values = Array.from(document.querySelectorAll('.overview-grid .stat-value'), element => ({
+        element, panel: element.closest('.stat-panel'), format: element.dataset.valueFormat || ''
       }));
+      const samples = {rate: '1023.99 MB/s', bytes: '1023.99 TB'};
+      const reservedWidths = new Map();
       const measure = document.createElement('canvas').getContext('2d');
       let pending = false;
       function scheduleFit() {
@@ -2567,24 +2567,35 @@
         pending = true;
         requestAnimationFrame(() => {
           pending = false;
-          for (const {element, maxSize} of values) {
-            const panel = element.closest('.stat-panel');
+          const sizes = values.map(({element, panel, format}) => {
             const panelStyle = getComputedStyle(panel);
             const available = panel.clientWidth - parseFloat(panelStyle.paddingLeft) - parseFloat(panelStyle.paddingRight) - 1;
-            if (available <= 0) continue;
+            if (available <= 0) return null;
             const style = getComputedStyle(element);
+            const maxSize = parseFloat(style.getPropertyValue('--stat-value-size'));
             measure.font = style.fontWeight + ' ' + maxSize + 'px ' + style.fontFamily;
-            const width = measure.measureText(element.textContent.trim()).width;
-            element.style.fontSize = Math.min(maxSize, maxSize * available / Math.max(width, 1)) + 'px';
+            let width = measure.measureText(element.textContent.trim()).width;
+            if (format) {
+              // Share the widest required slot across related values; never bounce
+              // back to a larger font when a rate drops or switches units.
+              width = Math.max(width, measure.measureText(samples[format]).width, reservedWidths.get(format) || 0);
+              reservedWidths.set(format, width);
+            }
+            return {element, format, available, maxSize, width};
+          }).filter(Boolean);
+          for (const {element, format, available, maxSize, width} of sizes) {
+            const required = format ? reservedWidths.get(format) : width;
+            element.style.fontSize = Math.min(maxSize, maxSize * available / Math.max(required, 1)) + 'px';
           }
-          grid.querySelectorAll('.stat-title, .stat-sub').forEach(element => {
+          grids.forEach(grid => grid.querySelectorAll('.stat-title, .stat-sub').forEach(element => {
             element.title = element.textContent.trim();
-          });
+          }));
         });
       }
       const resizeObserver = new ResizeObserver(scheduleFit);
-      values.forEach(({element}) => resizeObserver.observe(element.closest('.stat-panel')));
-      new MutationObserver(scheduleFit).observe(grid, {subtree: true, childList: true, characterData: true});
+      values.forEach(({panel}) => resizeObserver.observe(panel));
+      const textObserver = new MutationObserver(scheduleFit);
+      grids.forEach(grid => textObserver.observe(grid, {subtree: true, childList: true, characterData: true}));
       document.fonts.ready.then(scheduleFit);
       scheduleFit();
     })();
