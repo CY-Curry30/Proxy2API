@@ -741,13 +741,24 @@
     .subscription-batch-actions .btn { white-space: nowrap; }
     .subscription-batch-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
     .subscription-actions { display: flex; gap: 6px; flex-wrap: nowrap; }
-    .global-subscriptions th, .global-subscriptions td { padding-inline: 8px; white-space: nowrap; }
-    .global-subscriptions .subscription-source { width: 20%; min-width: 9em; max-width: 0; }
-    .global-subscriptions .subscription-projects { width: 12%; min-width: 6em; max-width: 0; }
-    .global-subscriptions .upstream-hint { overflow: hidden; text-overflow: ellipsis; }
-    .global-subscriptions .subscription-traffic, .global-subscriptions .traffic-usage-compact { width: auto; min-width: 0; }
-    .global-subscriptions .subscription-actions { flex-wrap: nowrap; gap: 4px; }
-    .global-subscriptions .subscription-actions .btn { padding-inline: 7px; }
+    /* 订阅表：每行保持单行，且不出现横向滚动条。
+       「订阅」列宽由订阅名称决定（名称完整显示、不截断）；订阅链接和「前置」提示
+       用 width:0 + min-width:100% 不参与列宽计算，只显示列宽内的部分，悬浮看完整内容。
+       「使用项目」是弹性列（max-width:0 + 百分比宽度，省略号截断）。
+       其余列按内容宽度，操作列不换行、不被挤压。 */
+    .subscription-table th, .subscription-table td { padding-inline: 8px; white-space: nowrap; }
+    .subscription-table .subscription-source { width: auto; min-width: 12em; }
+    .subscription-table .subscription-name { font-weight: 500; white-space: nowrap; }
+    .subscription-table .subscription-url,
+    .subscription-table .upstream-hint { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .subscription-table .subscription-projects { width: 12%; min-width: 6em; max-width: 0; }
+    .subscription-table .subscription-projects .cell-trunc { max-width: 100% !important; }
+    .subscription-table .subscription-traffic, .subscription-table .traffic-usage-compact { width: auto; min-width: 0; }
+    .subscription-table .subscription-action-cell { width: 1%; white-space: nowrap; }
+    .subscription-table .subscription-actions { flex-wrap: nowrap; gap: 4px; }
+    .subscription-table .subscription-actions .btn { padding-inline: 7px; white-space: nowrap; flex: 0 0 auto; }
+    /* 提示文字允许换行，但不参与列宽计算，避免把操作列撑宽。 */
+    .subscription-table .subscription-block-hint { white-space: normal; width: 0; min-width: 100%; }
     @media (max-width: 760px) {
       .sidebar { width: 112px; flex: 0 0 112px; }
       .brand { padding: 0 10px; gap: 6px; font-size: 12px; }
@@ -1601,8 +1612,8 @@
             <input id="subscriptionSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索订阅名称或 URL" oninput="resetTablePage('subscriptions');renderSubscriptions()" />
           </div>
           <div class="table-container">
-            <table>
-              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th>订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th>下次更新</th><th>操作</th></tr></thead>
+            <table class="subscription-table">
+              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th class="subscription-source">订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th>下次更新</th><th class="subscription-action-cell">操作</th></tr></thead>
               <tbody id="subscriptionsTableBody"></tbody>
             </table>
             <div id="subscriptionsEmptyState" class="table-empty-state">暂无订阅</div>
@@ -5922,7 +5933,7 @@
         return `<tr>
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
           <td><span class="badge ${badge}" title="${escapeHtml(statusTitle)}">${label}</span>${channelBadge}</td>
-          <td class="subscription-source"><div class="cell-trunc" style="max-width:300px;font-weight:500" title="${escapeHtml(item.name || item.url)}">${escapeHtml(item.name || item.url)}</div><div class="cell-trunc tt-mono" style="max-width:300px;font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint" title="${escapeHtml(item.upstream_summary)}">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
+          <td class="subscription-source"><div class="subscription-name" title="${escapeHtml(item.name || item.url)}">${escapeHtml(item.name || item.url)}</div><div class="subscription-url tt-mono" style="font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint" title="${escapeHtml(item.upstream_summary)}">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
           ${globalView ? `<td class="subscription-projects"><div class="cell-trunc" style="max-width:220px" title="${escapeHtml(usedByText)}">${escapeHtml(usedByText)}</div></td>` : ''}
           <td class="tt-mono">${renderSubscriptionNodeCount(item)}</td>
           <td><div class="tt-mono">${traffic}</div><div style="font-size:11px;color:var(--text-muted)">${remaining}</div></td>
@@ -5930,7 +5941,7 @@
           <td class="tt-mono">${item.expires_at > 0 ? formatDateTime(item.expires_at) : '-'}</td>
           <td class="tt-mono">${formatDateTime(item.last_refresh)}</td>
           <td class="tt-mono" title="${escapeHtml(nextRefreshHint)}">${item.auto_update ? formatDateTime(item.next_refresh) : '-'}</td>
-          <td>
+          <td class="subscription-action-cell">
             <div class="subscription-actions">
               <button class="btn btn-sm" onclick="showSubscriptionModal('${escapeAttrJs(item.url)}')">${modifyLabel}</button>
               <button class="btn btn-sm ${item.enabled ? '' : 'btn-primary'}" onclick="toggleSubscription('${escapeAttrJs(item.url)}', ${item.enabled ? 'false' : 'true'})" ${enableBlocked ? 'disabled' : ''} ${enableHint ? `title="${escapeHtml(enableHint)}"` : ''}>${toggleLabel}</button>
