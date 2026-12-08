@@ -1076,6 +1076,38 @@
 .project-dialog .port-usage-list { margin-top: 8px; }
 .project-dialog .checkbox-grid { margin: 10px 0 0; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .project-dialog .checkbox-grid:empty { display: none; }
+/* 节点来源：每项一行不换行，「名称 + 链接」；链接占满剩余宽度并截断，悬浮显示完整内容。 */
+.project-dialog .source-choice-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.source-choice { min-width: 0; }
+.source-choice[hidden] { display: none; }
+/* 固定三列（类型 / 名称 / 链接），所有行列宽一致，链接左侧因此严格对齐。 */
+.source-choice-text {
+  display: grid; grid-template-columns: 36px minmax(0, 32%) minmax(0, 1fr); align-items: center;
+  column-gap: 12px; flex: 1; min-width: 0; white-space: nowrap;
+}
+.source-choice-kind {
+  justify-self: start; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text-muted); font: 11px/18px var(--font-ui);
+}
+.source-choice-name, .source-choice-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-choice-name { color: var(--text-main); font: 13px/1.4 var(--font-ui); }
+.source-choice-link { color: var(--text-muted); font: 12px/1.4 var(--font-mono); }
+/* 工具栏：类型筛选 → 选中统计 → 全选按钮 → 搜索框（占满剩余宽度）。 */
+.project-source-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
+.project-source-toolbar > .project-search-field { flex: 1 1 160px; width: auto; min-width: 140px; min-height: 34px; }
+.project-source-toolbar .project-search-field > input[type=search] { min-height: 32px; font-size: 12px; }
+.project-source-filter { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.project-source-filter button {
+  padding: 5px 12px; border: 0; border-right: 1px solid var(--border); background: transparent;
+  color: var(--text-muted); font: 12px/1.4 var(--font-ui); cursor: pointer;
+}
+.project-source-filter button:last-child { border-right: 0; }
+.project-source-filter button:hover { background: var(--bg-hover); color: var(--text-main); }
+.project-source-filter button[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 14%, var(--bg-panel)); color: var(--primary); font-weight: 650; }
+.project-source-filter button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.project-source-toolbar .source-project-count { white-space: nowrap; }
+.project-source-select-all { flex: none; white-space: nowrap; }
+.project-source-hint { margin: 0 0 8px; }
 @media (max-width: 680px) {
   .modal.source-dialog { --form-pad: 16px; width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
   .source-node-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -1145,11 +1177,12 @@
 .project-select-option:hover, .project-select-option:focus-visible { background: var(--bg-hover); outline: none; }
 .project-select-option[aria-pressed=true] { background: color-mix(in srgb, var(--primary) 12%, var(--bg-panel)); color: var(--primary); }
 .project-select-option > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The header selector starts with a search row sized like the project options. */
-.project-switcher .project-select-results { margin-top: 0; }
-.project-switcher .project-select-results > .project-search-field,
+/* The header selector keeps a fixed search row (not part of the options) above the
+   scrollable option list, so the scrollbar starts level with the first option. */
+.project-switcher .project-select-results { margin-top: 3px; }
+.project-switcher .project-select-popup > .project-search-field,
 .project-switcher .project-select-option { height: 38px; min-height: 38px; border-radius: 7px; }
-.project-switcher .project-select-results > .project-search-field { padding-inline: 10px; gap: 10px; }
+.project-switcher .project-select-popup > .project-search-field { padding-inline: 10px; gap: 10px; }
 .project-switcher .project-search-field > input[type=search] { font: 13px/1.5 var(--font-ui); }
 .project-select-empty { padding: 16px 8px; text-align: center; color: var(--text-muted); font: 12px/1.6 var(--font-ui); }
 .modal-backup .project-select-popup { position: static; width: 100%; max-width: none; margin-top: 6px; box-shadow: none; }
@@ -2205,13 +2238,22 @@
 
           <section role="tabpanel" id="projectSourcesPanel" aria-labelledby="projectSourcesTab" hidden>
             <section>
-              <h3>订阅节点</h3>
-              <p class="source-hint" id="projectSubscriptionsHint">勾选此项目使用的订阅。</p>
-              <div class="checkbox-grid" id="projectSubscriptionCheckboxes" aria-describedby="projectSubscriptionsHint"></div>
-            </section>
-            <section class="project-form-section" id="projectNonSubscriptionNodesSection" hidden>
-              <h3>手动节点</h3>
-              <label class="checkbox-row"><input type="checkbox" id="projectNonSubscriptionNodes" /><span id="projectNonSubscriptionNodesLabel">非订阅节点</span></label>
+              <div class="source-project-heading">
+                <div class="project-heading-meta"><h3>订阅与节点</h3></div>
+              </div>
+              <p class="source-hint project-source-hint" id="projectSubscriptionsHint">勾选此项目使用的订阅和非订阅节点。</p>
+              <div class="project-source-toolbar">
+                <div class="project-source-filter" id="projectSourceFilter" role="group" aria-label="按类型筛选">
+                  <button type="button" data-filter="all" aria-pressed="true">全部 <span data-count="all">0</span></button>
+                  <button type="button" data-filter="subscription" aria-pressed="false">订阅 <span data-count="subscription">0</span></button>
+                  <button type="button" data-filter="node" aria-pressed="false">节点 <span data-count="node">0</span></button>
+                </div>
+                <span class="source-project-count" id="projectSourceCount" aria-live="polite">已选 0 / 0</span>
+                <button type="button" class="btn btn-sm project-source-select-all" id="projectSourceSelectAll">全选</button>
+                <input type="search" class="setting-input source-project-search" id="projectSourceSearch" placeholder="搜索名称或链接" aria-label="搜索订阅或节点的名称、链接" aria-controls="projectSubscriptionCheckboxes" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="checkbox-grid source-choice-grid" id="projectSubscriptionCheckboxes" aria-describedby="projectSubscriptionsHint"></div>
+              <p class="source-hint source-project-empty" id="projectSourceEmpty" role="status" hidden>没有匹配的订阅或节点</p>
             </section>
           </section>
         </div>
@@ -2974,7 +3016,8 @@
         for (const labelElement of Array.from(select.labels || [])) labelElement.htmlFor = trigger.id;
         enhanceProjectSearch(search);
         if (select.id === 'projectSelect') {
-          results.prepend(search.closest('.project-search-field'));
+          // 搜索框固定在滚动列表之外，只有选项列表自己滚动。
+          results.before(search.closest('.project-search-field'));
           popup.querySelector('.source-project-heading').remove();
         }
         const close = (restoreFocus = false) => {
@@ -3483,20 +3526,19 @@
       const editingProject = projectsCache.find(item => item.id === editingProjectID) || null;
       const schedules = projectScheduleSettings(editingProject);
       // Collect selected subscriptions from checkbox grid
-      const checkboxes = document.querySelectorAll('#projectSubscriptionCheckboxes input[type="checkbox"]');
+      const checkboxes = document.querySelectorAll('#projectSubscriptionCheckboxes input[data-kind="subscription"]');
       const selectedSubscriptions = [];
       const excludedSubscriptions = [];
       checkboxes.forEach(cb => {
         if (cb.checked) selectedSubscriptions.push(cb.value);
         else excludedSubscriptions.push(cb.value);
       });
+      // 非订阅节点逐个勾选：未勾选的写入 excluded_nodes；列表之外的既有排除项原样保留。
       const excludedNodes = new Set(projectExcludedNodeIDs);
-      const nonSubscriptionCheckbox = document.getElementById('projectNonSubscriptionNodes');
-      if (nonSubscriptionCheckbox?.checked !== false) {
-        projectNonSubscriptionNodeIDs.forEach(id => excludedNodes.delete(id));
-      } else {
-        projectNonSubscriptionNodeIDs.forEach(id => excludedNodes.add(id));
-      }
+      projectNonSubscriptionNodeIDs.forEach(id => excludedNodes.delete(id));
+      document.querySelectorAll('#projectSubscriptionCheckboxes input[data-kind="node"]').forEach(cb => {
+        if (!cb.checked) excludedNodes.add(cb.value);
+      });
       return {
         mode: document.getElementById('projectMode').value,
         external_ip: document.getElementById('projectExternalIP').value.trim(),
@@ -3657,44 +3699,114 @@
       const excludedMap = {};
       selected.forEach(url => { selectedMap[url] = true; });
       excluded.forEach(url => { excludedMap[url] = true; });
-      grid.innerHTML = subscriptions.map((subscription, i) => {
-        const {url, name} = subscription;
-        const checked = !excludedMap[url] && (selected.length === 0 || selectedMap[url]) ? 'checked' : '';
-        const id = `subcheck-${i}`;
-        return `<label class="checkbox-row" title="${escapeHtml(url)}">
-          <input type="checkbox" id="${id}" value="${escapeHtml(url)}" ${checked} />
-          <span>${escapeHtml(name)}</span>
-        </label>`;
-      }).join('');
 
-      const nonSubscriptionSection = document.getElementById('projectNonSubscriptionNodesSection');
-      const nonSubscriptionCheckbox = document.getElementById('projectNonSubscriptionNodes');
-      const nonSubscriptionLabel = document.getElementById('projectNonSubscriptionNodesLabel');
+      // 非订阅节点（即手动节点）与订阅放在同一个列表里，逐项勾选。
+      let manualNodes = [];
       try {
         const response = await nativeFetch('/api/nodes/config?scope=global');
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || '加载非订阅节点失败');
-        const nodes = (data.nodes || []).filter(node => node.source === 'inline' && node.id);
-        projectNonSubscriptionNodeIDs = nodes.map(node => node.id);
-        if (nodes.length > 0) {
-          const excludedCount = nodes.reduce((count, node) => count + (projectExcludedNodeIDs.has(node.id) ? 1 : 0), 0);
-          // The project editor exposes one aggregate switch. If an older
-          // per-node configuration left a partial selection, treat it as
-          // enabled so saving does not unexpectedly remove all manual nodes.
-          nonSubscriptionCheckbox.checked = excludedCount < nodes.length;
-          nonSubscriptionCheckbox.indeterminate = false;
-          nonSubscriptionLabel.textContent = `非订阅节点（${nodes.length}个）`;
-          nonSubscriptionSection.hidden = false;
-        } else {
-          nonSubscriptionCheckbox.checked = false;
-          nonSubscriptionCheckbox.indeterminate = false;
-          nonSubscriptionSection.hidden = true;
-        }
+        manualNodes = (data.nodes || []).filter(node => node.source === 'inline' && node.id);
       } catch (error) {
-        projectNonSubscriptionNodeIDs = [];
-        nonSubscriptionSection.hidden = true;
+        manualNodes = [];
       }
+      projectNonSubscriptionNodeIDs = manualNodes.map(node => node.id);
+
+      const row = ({kind, value, name, link, checked}) => {
+        const full = link && link !== name ? `${name}\n${link}` : name;
+        return `<label class="checkbox-row source-choice" title="${escapeHtml(full)}" data-kind="${kind}" data-search="${escapeHtml((name + '\n' + link).toLowerCase())}">
+          <input type="checkbox" data-kind="${kind}" value="${escapeHtml(value)}" ${checked ? 'checked' : ''} />
+          <span class="source-choice-text">
+            <span class="source-choice-kind">${kind === 'subscription' ? '订阅' : '节点'}</span>
+            <span class="source-choice-name">${escapeHtml(name)}</span>
+            <span class="source-choice-link">${link && link !== name ? escapeHtml(link) : ''}</span>
+          </span>
+        </label>`;
+      };
+      // 新建项目默认一个都不选；编辑项目按已保存的配置还原（旧配置中空的订阅选择表示全部使用）。
+      const isNew = !editingProjectID;
+      grid.innerHTML = [
+        ...subscriptions.map(({url, name}) => row({
+          kind: 'subscription', value: url, name, link: url,
+          checked: !isNew && !excludedMap[url] && (selected.length === 0 || selectedMap[url])
+        })),
+        ...manualNodes.map(node => row({
+          kind: 'node', value: node.id, name: node.name || node.tag || node.id, link: node.uri || node.url || '',
+          checked: !isNew && !projectExcludedNodeIDs.has(node.id)
+        }))
+      ].join('');
+      if (!subscriptions.length && !manualNodes.length) hint.textContent = '暂无可选订阅或节点。';
+
+      const search = document.getElementById('projectSourceSearch');
+      if (search) search.value = '';
+      setProjectSourceFilter('all');
     }
+
+    function setProjectSourceFilter(filter) {
+      document.querySelectorAll('#projectSourceFilter button').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+      });
+      filterProjectSources();
+    }
+
+    // 过滤只改变可见性，勾选状态不受影响；全选/取消全选只作用于当前可见项。
+    function filterProjectSources() {
+      const grid = document.getElementById('projectSubscriptionCheckboxes');
+      const search = document.getElementById('projectSourceSearch');
+      const empty = document.getElementById('projectSourceEmpty');
+      const filter = document.querySelector('#projectSourceFilter button[aria-pressed="true"]')?.dataset.filter || 'all';
+      let matches = 0;
+      for (const row of grid.children) {
+        row.hidden = (filter !== 'all' && row.dataset.kind !== filter)
+          || !matchesProjectSearch(row.dataset.search || row.textContent, search.value);
+        if (!row.hidden) matches++;
+      }
+      empty.hidden = matches > 0 || grid.childElementCount === 0;
+      syncProjectSourceSelectAll();
+    }
+
+    function visibleProjectSourceBoxes() {
+      return Array.from(document.querySelectorAll('#projectSubscriptionCheckboxes .source-choice:not([hidden]) input[type="checkbox"]'));
+    }
+
+    function syncProjectSourceSelectAll() {
+      const button = document.getElementById('projectSourceSelectAll');
+      const boxes = visibleProjectSourceBoxes();
+      button.disabled = boxes.length === 0;
+      button.textContent = boxes.length > 0 && boxes.every(box => box.checked) ? '取消全选' : '全选';
+
+      // 选中统计：总数始终按全部项目计算，不受筛选和搜索影响。
+      const all = Array.from(document.querySelectorAll('#projectSubscriptionCheckboxes input[type="checkbox"]'));
+      const stat = kind => {
+        const items = kind === 'all' ? all : all.filter(box => box.dataset.kind === kind);
+        return {checked: items.filter(box => box.checked).length, total: items.length};
+      };
+      const total = stat('all');
+      const subscriptions = stat('subscription');
+      const nodes = stat('node');
+      document.getElementById('projectSourceCount').textContent =
+        `已选 ${total.checked} / ${total.total}（订阅 ${subscriptions.checked}/${subscriptions.total} · 节点 ${nodes.checked}/${nodes.total}）`;
+      document.querySelector('#projectSourceFilter [data-count="all"]').textContent = total.total;
+      document.querySelector('#projectSourceFilter [data-count="subscription"]').textContent = subscriptions.total;
+      document.querySelector('#projectSourceFilter [data-count="node"]').textContent = nodes.total;
+    }
+
+    (() => {
+      const search = document.getElementById('projectSourceSearch');
+      enhanceProjectSearch(search);
+      search.addEventListener('input', filterProjectSources);
+      document.getElementById('projectSourceFilter').addEventListener('click', event => {
+        const button = event.target.closest('button[data-filter]');
+        if (button) setProjectSourceFilter(button.dataset.filter);
+      });
+      document.getElementById('projectSubscriptionCheckboxes').addEventListener('change', syncProjectSourceSelectAll);
+      document.getElementById('projectSourceSelectAll').addEventListener('click', () => {
+        const boxes = visibleProjectSourceBoxes();
+        const check = !boxes.every(box => box.checked);
+        boxes.forEach(box => { box.checked = check; });
+        syncProjectSourceSelectAll();
+      });
+    })();
 
     function editCurrentManagedProject() {
       const project = currentProject();
