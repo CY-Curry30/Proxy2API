@@ -32,12 +32,23 @@ func Build(cfg *config.Config) (option.Options, error) {
 	if err != nil {
 		return option.Options{}, err
 	}
+	enablePool := cfg.ProbeOnly || cfg.Mode == "pool" || cfg.Mode == "hybrid"
+	enableMultiPort := !cfg.ProbeOnly && (cfg.Mode == "multi-port" || cfg.Mode == "hybrid")
+	enableSticky := enablePool && cfg.Sticky.Enabled && !cfg.ProbeOnly
+	const stickyOutboundTag = poolout.Tag + "-sticky"
+
 	baseOutbounds := make([]option.Outbound, 0, len(cfg.Nodes))
 	memberTags := make([]string, 0, len(cfg.Nodes))
 	metadata := make(map[string]poolout.MemberMeta)
 	var failedNodes []string
-	usedTags := make(map[string]int) // Track tag usage for uniqueness
+	usedTags := make(map[string]int)
 	usedStateKeys := make(map[string]int)
+	if enablePool {
+		usedTags[poolout.Tag] = 1
+	}
+	if enableSticky {
+		usedTags[stickyOutboundTag] = 1
+	}
 	for _, ob := range upstreams {
 		usedTags[ob.Tag] = 1
 	}
@@ -63,14 +74,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 			baseTag = fmt.Sprintf("node-%d", len(memberTags)+1)
 		}
 
-		// Ensure tag uniqueness by appending a counter if needed
-		tag := baseTag
-		if count, exists := usedTags[baseTag]; exists {
-			usedTags[baseTag] = count + 1
-			tag = fmt.Sprintf("%s-%d", baseTag, count+1)
-		} else {
-			usedTags[baseTag] = 1
-		}
+		tag := allocateOutboundTag(usedTags, baseTag)
 		stateOccurrence := usedStateKeys[node.NodeKey()]
 		usedStateKeys[node.NodeKey()] = stateOccurrence + 1
 
@@ -158,10 +162,6 @@ func Build(cfg *config.Config) (option.Options, error) {
 	copy(outbounds, baseOutbounds)
 	outbounds = append(outbounds, upstreams...)
 
-	// Determine which components to enable based on mode
-	enablePool := cfg.ProbeOnly || cfg.Mode == "pool" || cfg.Mode == "hybrid"
-	enableMultiPort := !cfg.ProbeOnly && (cfg.Mode == "multi-port" || cfg.Mode == "hybrid")
-
 	if !enablePool && !enableMultiPort {
 		return option.Options{}, fmt.Errorf("不支持的运行模式 %s", cfg.Mode)
 	}
@@ -201,9 +201,8 @@ func Build(cfg *config.Config) (option.Options, error) {
 
 		// Build dedicated sticky entry: same node pool, but clients are pinned
 		// to a single node by source IP. Coexists with the non-sticky entry.
-		if cfg.Sticky.Enabled && !cfg.ProbeOnly {
+		if enableSticky {
 			const stickyInboundTag = "sticky-in"
-			stickyOutboundTag := poolout.Tag + "-sticky"
 			stickyInbound, err := buildStickyInbound(cfg)
 			if err != nil {
 				return option.Options{}, err
@@ -252,7 +251,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 		for _, tag := range memberTags {
 			meta := metadata[tag]
 			perMeta := map[string]poolout.MemberMeta{tag: meta}
-			poolTag := fmt.Sprintf("%s-%s", poolout.Tag, tag)
+			poolTag := allocateOutboundTag(usedTags, poolout.Tag+"-"+tag)
 			perOptions := poolout.Options{
 				Mode:              "sequential",
 				Members:           []string{tag},
@@ -1341,6 +1340,23 @@ func parseAddr(value string) (*badoption.Addr, error) {
 	}
 	bad := badoption.Addr(parsed)
 	return &bad, nil
+}
+
+// Every issued tag is also a possible node name. Remember the last suffix
+// tried for each base so a large group of same-name nodes can be built in order.
+func allocateOutboundTag(used map[string]int, base string) string {
+	if used[base] == 0 {
+		used[base] = 1
+		return base
+	}
+	for suffix := used[base] + 1; ; suffix++ {
+		candidate := base + "-" + strconv.Itoa(suffix)
+		if used[candidate] == 0 {
+			used[base] = suffix
+			used[candidate] = 1
+			return candidate
+		}
+	}
 }
 
 func sanitizeTag(name string) string {

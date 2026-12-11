@@ -1646,7 +1646,7 @@
           </div>
           <div class="table-container">
             <table class="subscription-table">
-              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th class="subscription-source">订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th>下次更新</th><th class="subscription-action-cell">操作</th></tr></thead>
+              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th class="subscription-source">订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th id="subscriptionNextRefreshHeader">下次自动更新</th><th class="subscription-action-cell">操作</th></tr></thead>
               <tbody id="subscriptionsTableBody"></tbody>
             </table>
             <div id="subscriptionsEmptyState" class="table-empty-state">暂无订阅</div>
@@ -1764,7 +1764,7 @@
               <section class="settings-card settings-network">
                 <header class="settings-heading">
                   <h2>订阅代理与测试</h2>
-                  <p class="settings-note">订阅更新直连失败时，先尝试项目代理，再尝试此处启用的代理。</p>
+                  <p class="settings-note">全局更新直连失败后会尝试系统代理。项目手动更新直连失败后，依次尝试项目代理和系统代理。</p>
                 </header>
                 <div class="settings-fields">
                   <div class="settings-proxy-row">
@@ -1975,14 +1975,14 @@
           </div>
           <div class="form-group subscription-update-settings">
             <div class="subscription-update-row">
-              <label class="checkbox-row" for="subscriptionAutoUpdate"><input type="checkbox" id="subscriptionAutoUpdate" aria-controls="subscriptionUpdateIntervalGroup" onchange="toggleSubscriptionUpdateInterval()" /><span>自动更新</span></label>
+              <label class="checkbox-row" for="subscriptionAutoUpdate"><input type="checkbox" id="subscriptionAutoUpdate" aria-controls="subscriptionUpdateIntervalGroup" onchange="toggleSubscriptionUpdateInterval()" /><span>全局自动更新</span></label>
               <div class="subscription-update-interval" id="subscriptionUpdateIntervalGroup" hidden>
                 <label for="subscriptionUpdateInterval">更新间隔</label>
                 <input type="text" id="subscriptionUpdateInterval" class="setting-input" value="24h" placeholder="24h" aria-describedby="subscriptionUpdateIntervalHint" required disabled />
               </div>
             </div>
-            <p class="source-hint" id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。</p>
-            <p class="source-hint">更新设置和订阅内容会同步到所有使用此订阅的项目。</p>
+            <p class="source-hint" id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。在全局或项目中手动更新成功后，该订阅从成功时间重新计时。</p>
+            <p class="source-hint">全局更新完成后，订阅状态和节点会同步到使用该订阅的项目。</p>
           </div>
           <input type="hidden" id="subscriptionOriginalURL" />
           <section class="source-projects" id="subscriptionProjectSection" aria-labelledby="subscriptionProjectsTitle" hidden>
@@ -5879,7 +5879,7 @@
     }
 
     function subscriptionStatusView(status, globalView=false, globalDisabled=false) {
-      if (globalDisabled) return ['badge-offline', '全局已关闭'];
+      if (globalDisabled && status !== 'expired' && status !== 'quota_exhausted') return ['badge-offline', '全局已关闭'];
       if (globalView && status === 'not_in_project') return ['badge-offline', '已配置'];
       switch (status) {
         case 'disabled': return ['badge-offline', '已关闭'];
@@ -5947,7 +5947,7 @@
         const refreshAllButton = document.getElementById('subscriptionRefreshAllBtn');
         refreshAllButton.disabled = Boolean(project && project.status !== 'running');
         refreshAllButton.style.display = '';
-        refreshAllButton.title = project ? '' : '手动更新全部全局订阅';
+        refreshAllButton.title = project ? '手动更新当前项目的全部订阅' : '手动更新全部全局订阅';
         if (!project && isSharedCatalogMode()) {
           await loadCurrentProjectSubscriptions();
           return;
@@ -5973,6 +5973,7 @@
       const projectsHeader = document.getElementById('subscriptionProjectsHeader');
       tbody.closest('table').classList.toggle('global-subscriptions', globalView);
       if (projectsHeader) projectsHeader.style.display = globalView ? '' : 'none';
+      document.getElementById('subscriptionNextRefreshHeader').hidden = !globalView;
       const usageHeader = document.getElementById('subscriptionUsageHeader');
       if (usageHeader) usageHeader.title = globalView
         ? '所有项目使用该订阅累计产生的流量，包含已停止项目'
@@ -6019,7 +6020,7 @@
         const blockHint = blocked ? `订阅已${blockReason}，无法开启，请先更新订阅` : '';
         const globalHint = '该订阅已在全局关闭，请先在全局视图开启';
         const enableBlocked = !item.enabled && (blocked || globalDisabled);
-        const enableHint = globalDisabled ? globalHint : blockHint;
+        const enableHint = blockHint || (globalDisabled ? globalHint : '');
         const modifyLabel = globalView ? '编辑' : '全局编辑';
         // The toggle follows the current view: the global view closes the
         // subscription for every project, a project view only for itself.
@@ -6039,8 +6040,8 @@
           ? `<span class="badge badge-neutral" style="margin-left:6px;" title="最近一次成功更新使用的通道">${channelLabel}</span>`
           : '';
         const nextRefreshHint = item.auto_update
-          ? '更新间隔：' + subscriptionUpdateInterval(item.refresh_interval) + (subscriptionSortTime(item.next_refresh) ? '' : '（已暂停）')
-          : '未开启自动更新';
+          ? '全局更新间隔 ' + subscriptionUpdateInterval(item.refresh_interval) + (subscriptionSortTime(item.next_refresh) ? '，手动更新成功后重新计时' : '（已暂停）')
+          : '未开启全局自动更新';
         const checked = selectedSubscriptionURLs.has(String(item.url)) ? ' checked' : '';
         return `<tr>
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
@@ -6052,7 +6053,7 @@
           <td class="subscription-traffic">${renderTrafficUsage(item.usage, true)}</td>
           <td class="tt-mono">${item.expires_at > 0 ? formatDateTime(item.expires_at) : '-'}</td>
           <td class="tt-mono">${formatDateTime(item.last_refresh)}</td>
-          <td class="tt-mono" title="${escapeHtml(nextRefreshHint)}">${item.auto_update ? formatDateTime(item.next_refresh) : '-'}</td>
+          ${globalView ? `<td class="tt-mono" title="${escapeHtml(nextRefreshHint)}">${item.auto_update ? formatDateTime(item.next_refresh) : '-'}</td>` : ''}
           <td class="subscription-action-cell">
             <div class="subscription-actions">
               <button class="btn btn-sm" onclick="showSubscriptionModal('${escapeAttrJs(item.url)}')">${modifyLabel}</button>
@@ -6088,7 +6089,7 @@
 
       document.getElementById('subscriptionModalTitle').textContent = isEdit ? '编辑订阅' : '添加订阅';
       document.getElementById('subscriptionSubmitBtn').textContent = isEdit ? '保存修改' : '添加订阅';
-      document.getElementById('subscriptionScopeHint').textContent = isEdit ? '修改地址或更新设置会同步到所有关联项目。'
+      document.getElementById('subscriptionScopeHint').textContent = isEdit ? '订阅地址及定时计划由全局管理。'
         : '地址将保存在全局订阅目录，并加入下方勾选的项目。';
       document.getElementById('subscriptionURL').value = rawURL;
       document.getElementById('subscriptionOriginalURL').value = rawURL;
@@ -6190,10 +6191,9 @@
         return;
       }
       if (originalURL && originalURL !== url && currentProjectID && !confirm('修改订阅地址会影响所有项目，确定继续？')) return;
-      const project = currentProject();
       showFullscreenLoading(
         originalURL ? '修改订阅中...' : '添加订阅中...',
-        project ? '正在更新项目节点池' : '正在保存全局订阅定义'
+        '正在保存全局订阅和项目关联'
       );
       // Subscription URLs and the explicitly selected project membership belong
       // to the shared catalog, even when the dialog opens from a project view.
@@ -6239,7 +6239,7 @@
         if (!response.ok || data.error) throw new Error(data.error || '保存失败');
         closeSourceDialog('subscriptionModalOverlay');
         if (data.refresh_error) showToast(data.refresh_error, 'error');
-        else if (!originalURL) showToast('订阅已保存，在「订阅配置」中点击“更新”即可载入节点');
+        else if (!originalURL) showToast(autoUpdate ? '订阅已保存，已开启全局自动更新' : '订阅已保存，点击「更新」即可载入节点');
         else showToast('订阅已保存');
         // The mutation response already contains the authoritative subscription
         // payload. Apply it immediately so the table reflects a newly added or
@@ -6344,13 +6344,21 @@
     }
 
     async function refreshManagedSubscription(rawURL) {
+      const projectID = currentProjectID;
+      const scope = projectID ? '当前项目' : '全局';
       const batch = Array.isArray(rawURL);
       const body = batch ? {urls: rawURL} : {url: rawURL};
-      showFullscreenLoading(batch ? '更新所选订阅中...' : (rawURL ? '更新订阅中...' : '更新全部订阅中...'), '正在拉取订阅并同步关联项目');
+      showFullscreenLoading(
+        batch ? '正在更新所选订阅' : (rawURL ? '正在更新订阅' : '正在更新全部订阅'),
+        projectID ? '订阅状态和节点将应用于当前项目，已开启的全局自动更新将在成功后顺延' : '订阅状态和节点将同步到关联项目，已开启的自动更新将在成功后顺延'
+      );
       try {
         const response = await fetch(globalScopePath('/api/subscriptions/refresh'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '更新失败');
+        const result = await response.json();
+        if (projectID !== currentProjectID) return;
+        // Failed background tasks still carry the per-URL results and retry selection.
+        const data = result.task?.result?.data || result;
+        if (!response.ok || data.failed_count === undefined) throw new Error(result.error || data.error || '订阅更新失败');
         const failed = Number(data.failed_count) || 0;
         const succeeded = Number(data.success_count) || 0;
         if (batch) {
@@ -6358,12 +6366,14 @@
           for (const url of data.failed_urls || []) selectedSubscriptionURLs.add(url);
         }
         applyCurrentSubscriptionPayload(data);
-        showToast('订阅更新完成：成功 ' + succeeded + ' 个，失败 ' + failed + ' 个', failed ? 'error' : 'success');
-        if (data.refresh_error) showToast(data.refresh_error, 'error');
+        let summary = `${scope}订阅更新完成，成功 ${succeeded} 条，失败 ${failed} 条`;
+        if (!succeeded) summary = failed ? `${scope}订阅更新失败，共 ${failed} 条` : `${scope}没有可更新的订阅`;
+        const details = [data.refresh_error, data.sync_error];
+        showToast([summary, ...details].filter(Boolean).join('。'), failed || data.sync_error ? 'error' : 'success');
         await loadSubscriptionsPage();
-        refresh();
+        await refresh();
       } catch (error) {
-        showToast(error.message, 'error');
+        if (projectID === currentProjectID && error.name !== 'AbortError') showToast(error.message, 'error');
       } finally {
         hideFullscreenLoading();
       }
@@ -6399,18 +6409,21 @@
     }
     
     async function refreshSubscription() {
-      if (!currentProject()) {
+      const projectID = currentProjectID;
+      if (!projectID) {
         showToast('请切换到具体项目后更新订阅', 'error');
         return;
       }
       try {
-        const s = await fetch('/api/subscription/status').then(r=>r.json());
-        if(s.nodes_modified && !confirm('本地节点已修改，刷新将覆盖，继续？')) return;
-        showToast('开始刷新订阅...');
-        const r = await fetch('/api/subscription/refresh', {method:'POST'});
-        const res = await r.json();
-        if(res.error) showToast(res.error, 'error'); else { showToast(`成功获取 ${res.node_count} 节点`); refresh(); }
-      } catch(e) { showToast('失败'+e, 'error'); }
+        const response = await fetch('/api/subscription/status');
+        const status = await response.json();
+        if (projectID !== currentProjectID) return;
+        if (!response.ok || status.error) throw new Error(status.error || '读取订阅状态失败');
+        if (status.nodes_modified && !confirm('本地节点已修改。手动更新会覆盖订阅节点文件，是否继续？')) return;
+        await refreshManagedSubscription();
+      } catch (error) {
+        if (projectID === currentProjectID && error.name !== 'AbortError') showToast(error.message, 'error');
+      }
     }
 
     // Manage Nodes

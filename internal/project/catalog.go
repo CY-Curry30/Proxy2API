@@ -136,17 +136,17 @@ func (r *CatalogRuntime) Start() error {
 	subMgr := subscription.New(cfg, boxMgr,
 		subscription.WithStateStore(store),
 		subscription.WithRefreshObserver(r.syncShared),
+		subscription.WithScheduledRefresh(),
 		subscription.WithFetchCoordinator(r.fetchCoordinator),
-		subscription.WithFetchOwner(sharedCatalogID),
 		subscription.WithSystemProxyURL(r.systemProxyURL))
 	subMgr.RestoreSharedFetches()
 	subMgr.Start()
 	view := monitor.SubscriptionRefresher(subMgr)
 	if r.syncShared != nil || r.sharedCfg != nil {
 		view = &catalogSubscriptionRefresher{
-			inner:          subMgr,
-			syncShared:     r.syncShared,
-			syncPauseState: func() { r.syncCatalogPauseState(subMgr) },
+			SubscriptionRefresher: subMgr,
+			syncShared:            r.syncShared,
+			syncPauseState:        func() { subMgr.SyncCatalogSettings(r.sharedCfg, r.sharedMu) },
 		}
 	}
 
@@ -209,7 +209,7 @@ func (r *CatalogRuntime) ReloadFromShared() error {
 		// The manager runs on a snapshot of shared.yaml, so it cannot see a
 		// pause the API wrote straight onto the shared config. Push the current
 		// close lists and schedules first so later refreshes honour the latest decision.
-		r.syncCatalogPauseState(subMgr)
+		subMgr.SyncCatalogSettings(r.sharedCfg, r.sharedMu)
 		subMgr.UpdateConfig(next.Subscriptions, false, next.SubscriptionRefresh.Interval)
 	}
 	r.mu.Lock()
@@ -261,37 +261,6 @@ func (r *CatalogRuntime) reloadProjectProbes() error {
 	return nil
 }
 
-// syncCatalogPauseState copies the shared close lists onto the subscription
-// manager's snapshot so refreshes honour the operator's latest decision.
-func (r *CatalogRuntime) syncCatalogPauseState(subMgr *subscription.Manager) {
-	if subMgr == nil {
-		return
-	}
-	manual, auto := r.sharedPauseState()
-	if r.sharedMu != nil {
-		r.sharedMu.RLock()
-	}
-	settings := config.CloneSubscriptionUpdates(r.sharedCfg.SubscriptionUpdates)
-	if r.sharedMu != nil {
-		r.sharedMu.RUnlock()
-	}
-	subMgr.UpdateSchedules(settings)
-	subMgr.SyncPauseState(manual, auto)
-}
-
-// sharedPauseState returns the close lists currently held by the shared config.
-func (r *CatalogRuntime) sharedPauseState() (manual, auto []string) {
-	if r.sharedMu != nil {
-		r.sharedMu.RLock()
-		defer r.sharedMu.RUnlock()
-	}
-	if r.sharedCfg == nil {
-		return nil, nil
-	}
-	return append([]string(nil), r.sharedCfg.DisabledSubscriptions...),
-		append([]string(nil), r.sharedCfg.AutoDisabledSubscriptions...)
-}
-
 func (r *CatalogRuntime) Binding() (monitor.ProjectBinding, error) {
 	if err := r.Start(); err != nil {
 		return monitor.ProjectBinding{}, err
@@ -327,6 +296,7 @@ func (r *CatalogRuntime) catalogConfig() *config.Config {
 	cloned.Subscriptions = append([]string(nil), r.sharedCfg.Subscriptions...)
 	cloned.SubscriptionUpdates = config.CloneSubscriptionUpdates(r.sharedCfg.SubscriptionUpdates)
 	cloned.DisabledSubscriptions = append([]string(nil), r.sharedCfg.DisabledSubscriptions...)
+	cloned.AutoDisabledSubscriptions = append([]string(nil), r.sharedCfg.AutoDisabledSubscriptions...)
 	cloned.Mode = "pool"
 	cloned.ProbeOnly = true
 	cloned.Listener = config.ListenerConfig{}
@@ -348,7 +318,7 @@ func (r *CatalogRuntime) catalogConfig() *config.Config {
 }
 
 type catalogSubscriptionRefresher struct {
-	inner          monitor.SubscriptionRefresher
+	monitor.SubscriptionRefresher
 	syncShared     func() error
 	syncPauseState func()
 }
@@ -368,39 +338,14 @@ func (r *catalogSubscriptionRefresher) sync(err error) error {
 	return errors.Join(err, r.syncShared())
 }
 
-func (r *catalogSubscriptionRefresher) UpdateSchedules(settings map[string]config.SubscriptionUpdateConfig) {
-	r.inner.UpdateSchedules(settings)
-}
-
-func (r *catalogSubscriptionRefresher) RefreshNow() error {
-	r.prepare()
-	return r.sync(r.inner.RefreshNow())
-}
-func (r *catalogSubscriptionRefresher) Status() monitor.SubscriptionStatus {
-	return r.inner.Status()
-}
-func (r *catalogSubscriptionRefresher) Subscriptions() []monitor.SubscriptionInfo {
-	return r.inner.Subscriptions()
-}
 func (r *catalogSubscriptionRefresher) UpdateConfig(urls []string, enabled bool, interval time.Duration) {
 	r.prepare()
-	r.inner.UpdateConfig(urls, enabled, interval)
+	r.SubscriptionRefresher.UpdateConfig(urls, enabled, interval)
 	if r.syncShared != nil {
 		_ = r.syncShared()
 	}
 }
-func (r *catalogSubscriptionRefresher) UpdateConfigAndRefresh(urls []string, enabled bool, interval time.Duration) error {
-	r.prepare()
-	return r.sync(r.inner.UpdateConfigAndRefresh(urls, enabled, interval))
-}
-func (r *catalogSubscriptionRefresher) UpdateConfigAndRefreshSelected(urls []string, enabled bool, interval time.Duration, refreshURLs []string) error {
-	r.prepare()
-	return r.sync(r.inner.UpdateConfigAndRefreshSelected(urls, enabled, interval, refreshURLs))
-}
 func (r *catalogSubscriptionRefresher) SetSubscriptionEnabled(rawURL string, enabled bool) error {
 	r.prepare()
-	return r.sync(r.inner.SetSubscriptionEnabled(rawURL, enabled))
-}
-func (r *catalogSubscriptionRefresher) EnableBlockReason(rawURL string) string {
-	return r.inner.EnableBlockReason(rawURL)
+	return r.sync(r.SubscriptionRefresher.SetSubscriptionEnabled(rawURL, enabled))
 }

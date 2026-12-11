@@ -414,13 +414,17 @@ func (c *Config) SubscriptionManuallyDisabled(rawURL string) bool {
 // subscription in this scope. It is cleared automatically once a refresh shows
 // the subscription is usable again.
 func (c *Config) SubscriptionAutoDisabled(rawURL string) bool {
-	return containsStringValue(c.AutoDisabledSubscriptions, rawURL) || containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
+	return containsStringValue(c.AutoDisabledSubscriptions, rawURL) || c.SubscriptionGloballyAutoDisabled(rawURL)
 }
 
 // SubscriptionGloballyDisabled reports whether the shared catalog closed the
 // subscription. Projects inherit this gate and may not reopen it locally.
 func (c *Config) SubscriptionGloballyDisabled(rawURL string) bool {
-	return c.SubscriptionGloballyManuallyDisabled(rawURL) || containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
+	return c.SubscriptionGloballyManuallyDisabled(rawURL) || c.SubscriptionGloballyAutoDisabled(rawURL)
+}
+
+func (c *Config) SubscriptionGloballyAutoDisabled(rawURL string) bool {
+	return containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
 }
 
 // SubscriptionGloballyManuallyDisabled excludes recoverable quota/expiry closes.
@@ -544,7 +548,6 @@ func (c *Config) SetSubscriptionEnabled(rawURL string, enabled bool) {
 func (c *Config) SetSubscriptionAutoDisabled(rawURL string, disabled bool) {
 	if !disabled {
 		c.AutoDisabledSubscriptions = removeStringValue(c.AutoDisabledSubscriptions, rawURL)
-		c.inheritedAutoDisabledSubscriptions = removeStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
 		return
 	}
 	if c.SubscriptionManuallyDisabled(rawURL) {
@@ -553,6 +556,20 @@ func (c *Config) SetSubscriptionAutoDisabled(rawURL string, disabled bool) {
 	if !containsStringValue(c.AutoDisabledSubscriptions, rawURL) {
 		c.AutoDisabledSubscriptions = append(c.AutoDisabledSubscriptions, rawURL)
 	}
+}
+
+// SetInheritedSubscriptionAutoDisabled applies the catalog's lifecycle state to a project.
+func (c *Config) SetInheritedSubscriptionAutoDisabled(rawURL string, disabled bool) {
+	if !disabled {
+		c.inheritedAutoDisabledSubscriptions = removeStringValue(c.inheritedAutoDisabledSubscriptions, rawURL)
+	} else if !containsStringValue(c.inheritedAutoDisabledSubscriptions, rawURL) {
+		c.inheritedAutoDisabledSubscriptions = append(append([]string(nil), c.inheritedAutoDisabledSubscriptions...), rawURL)
+	}
+}
+
+func (c *Config) CopyInheritedSubscriptionDisables(source *Config) {
+	c.SetInheritedDisabledSubscriptions(source.inheritedDisabledSubscriptions)
+	c.inheritedAutoDisabledSubscriptions = append([]string(nil), source.inheritedAutoDisabledSubscriptions...)
 }
 
 func removeStringValue(values []string, value string) []string {
@@ -928,10 +945,8 @@ func loadProjectWithSharedOptions(path string, shared *Config, persistPorts, rec
 		return nil, err
 	}
 
-	// A new project has no local subscription cache yet. Seed missing URLs from
-	// the shared cache so it can start with the current catalog without sharing
-	// status, refresh timestamps, or subsequent cache writes. Only seed
-	// subscriptions that are in the project's effective subscription list.
+	// Seed the active node pool from the shared cache while the project starts.
+	// Its subscription manager then imports the latest catalog results.
 	projectSubscriptionURLs := make(map[string]struct{}, len(project.Subscriptions))
 	for _, node := range project.Nodes {
 		if node.Source == NodeSourceSubscription && node.SubscriptionURL != "" {
@@ -949,8 +964,7 @@ func loadProjectWithSharedOptions(path string, shared *Config, persistPorts, rec
 		if _, present := projectSubscriptionURLs[node.SubscriptionURL]; present {
 			continue
 		}
-		// Skip nodes from subscriptions not selected by this project
-		if _, effective := effectiveURLs[node.SubscriptionURL]; !effective {
+		if _, effective := effectiveURLs[node.SubscriptionURL]; !effective || !project.SubscriptionEnabled(node.SubscriptionURL) {
 			continue
 		}
 		node.Port = 0
@@ -1152,7 +1166,7 @@ func (c *Config) normalize() error {
 			}
 			log.Printf("✅ 已从本地汇总缓存恢复 %d 个订阅节点", len(subNodes))
 		} else {
-			log.Printf("⚠️ 没有可用的本地订阅节点缓存，请在启动后手动更新")
+			log.Printf("暂无本地订阅节点缓存，可手动更新或等待全局更新")
 		}
 
 		for idx := range subNodes {

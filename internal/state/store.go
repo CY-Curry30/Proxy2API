@@ -87,6 +87,7 @@ type SubscriptionInfo struct {
 	AutoUpdate      bool      `json:"auto_update"`
 	RefreshInterval string    `json:"refresh_interval"`
 	NextRefresh     time.Time `json:"next_refresh"`
+	ScheduleBase    time.Time `json:"schedule_base,omitzero"`
 	ID              string    `json:"id"`
 	URL             string    `json:"url"`
 	Name            string    `json:"name"`
@@ -101,6 +102,7 @@ type SubscriptionInfo struct {
 	RemainingBytes  int64     `json:"remaining_bytes"`
 	ExpiresAt       int64     `json:"expires_at"`
 	LastRefresh     time.Time `json:"last_refresh"`
+	LastSuccess     time.Time `json:"last_success,omitzero"`
 	LastError       string    `json:"last_error,omitempty"`
 	FetchChannel    string    `json:"fetch_channel,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`

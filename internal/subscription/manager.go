@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,8 +49,12 @@ func WithStateStore(store *state.Store) Option {
 	return func(m *Manager) { m.stateStore = store }
 }
 
-// WithFetchCoordinator shares remote subscription responses with other
-// project runtimes in the same process.
+// WithScheduledRefresh is used by the shared catalog, which owns the timer.
+func WithScheduledRefresh() Option {
+	return func(m *Manager) { m.scheduledRefresh = true }
+}
+
+// WithFetchCoordinator connects the catalog and project subscription managers.
 func WithFetchCoordinator(coordinator *FetchCoordinator) Option {
 	return func(m *Manager) { m.fetchCoordinator = coordinator }
 }
@@ -71,7 +77,7 @@ func WithProjectProxyURL(provider func() string) Option {
 	return func(m *Manager) { m.projectProxyURL = provider }
 }
 
-// Manager handles periodic subscription refresh.
+// Manager manages a subscription cache and applies refreshes to its node pool.
 type Manager struct {
 	mu sync.RWMutex
 
@@ -80,25 +86,23 @@ type Manager struct {
 	logger     Logger
 	httpClient *http.Client // Custom HTTP client with connection pooling
 
-	status            monitor.SubscriptionStatus
-	ctx               context.Context
-	cancel            context.CancelFunc
-	refreshMu         sync.Mutex // prevents concurrent refreshes
-	loopMu            sync.Mutex
-	loopWG            sync.WaitGroup
-	stopped           bool
-	scheduleChanged   chan struct{}
-	manualRefresh     chan struct{}
-	items             map[string]monitor.SubscriptionInfo
-	nodeCache         map[string][]config.NodeConfig
-	stateStore        *state.Store
-	refreshObserver   func() error
-	fetchCoordinator  *FetchCoordinator
-	fetchOwner        string
-	unsubscribeFetch  func()
-	fetchCallbackMu   sync.Mutex
-	fetchCallbackWG   sync.WaitGroup
-	fetchCallbacksOff bool
+	status           monitor.SubscriptionStatus
+	ctx              context.Context
+	cancel           context.CancelFunc
+	refreshMu        sync.Mutex // serializes refreshes and subscription config changes
+	loopMu           sync.Mutex
+	loopWG           sync.WaitGroup
+	started          bool
+	scheduledRefresh bool
+	scheduleChanged  chan struct{}
+	scheduleBase     map[string]time.Time // Catalog only. Project successes can advance the schedule independently of catalog data.
+	items            map[string]monitor.SubscriptionInfo
+	nodeCache        map[string][]config.NodeConfig
+	stateStore       *state.Store
+	refreshObserver  func() error
+	fetchCoordinator *FetchCoordinator
+	fetchOwner       string
+	unsubscribeFetch func()
 
 	// Proxy providers used by the fetch fallback chain. Both are read on every
 	// refresh so a settings change takes effect without restarting the project.
@@ -144,7 +148,6 @@ func New(cfg *config.Config, boxMgr *boxmgr.Manager, opts ...Option) *Manager {
 		boxMgr:          boxMgr,
 		ctx:             ctx,
 		cancel:          cancel,
-		manualRefresh:   make(chan struct{}, 1),
 		scheduleChanged: make(chan struct{}, 1),
 		httpClient:      httpClient,
 		items:           make(map[string]monitor.SubscriptionInfo),
@@ -153,6 +156,9 @@ func New(cfg *config.Config, boxMgr *boxmgr.Manager, opts ...Option) *Manager {
 	m.reconcileSubscriptionStateLocked(cfg.Subscriptions)
 	for _, opt := range opts {
 		opt(m)
+	}
+	if m.scheduledRefresh {
+		m.scheduleBase = make(map[string]time.Time)
 	}
 	if m.logger == nil {
 		m.logger = defaultLogger{}
@@ -215,13 +221,19 @@ func (m *Manager) restorePersistentState() {
 		} else if status == "disabled" {
 			status = "pending"
 		}
+		if item.LastSuccess.IsZero() && item.LastError == "" && item.Status != "pending" {
+			item.LastSuccess = item.LastRefresh
+		}
+		if m.scheduledRefresh {
+			m.scheduleBase[item.URL] = restoredScheduleBase(item)
+		}
 		m.items[item.URL] = monitor.SubscriptionInfo{
 			ID: item.ID, URL: item.URL, Name: item.Name, Status: status,
 			NodeCount: item.NodeCount, Included: included, Enabled: enabled,
 			UploadBytes: item.UploadBytes, DownloadBytes: item.DownloadBytes,
 			UsedBytes: item.UsedBytes, TotalBytes: item.TotalBytes,
 			RemainingBytes: item.RemainingBytes, ExpiresAt: item.ExpiresAt,
-			LastRefresh: item.LastRefresh, LastError: item.LastError,
+			LastRefresh: item.LastRefresh, LastSuccess: item.LastSuccess, LastError: item.LastError,
 			AutoUpdate: item.AutoUpdate, RefreshInterval: item.RefreshInterval, NextRefresh: item.NextRefresh,
 			FetchChannel: item.FetchChannel,
 		}
@@ -265,12 +277,13 @@ func (m *Manager) persistentState() state.SubscriptionState {
 	for _, rawURL := range m.baseCfg.Subscriptions {
 		item := m.items[rawURL]
 		result.Items = append(result.Items, state.SubscriptionInfo{
-			ID: item.ID, URL: rawURL, Name: item.Name, Status: item.Status,
+			ScheduleBase: m.scheduleBase[rawURL],
+			ID:           item.ID, URL: rawURL, Name: item.Name, Status: item.Status,
 			NodeCount: item.NodeCount, Included: item.Included, Enabled: item.Enabled,
 			UploadBytes: item.UploadBytes, DownloadBytes: item.DownloadBytes,
 			UsedBytes: item.UsedBytes, TotalBytes: item.TotalBytes,
 			RemainingBytes: item.RemainingBytes, ExpiresAt: item.ExpiresAt,
-			LastRefresh: item.LastRefresh, LastError: item.LastError,
+			LastRefresh: item.LastRefresh, LastSuccess: item.LastSuccess, LastError: item.LastError,
 			AutoUpdate: item.AutoUpdate, RefreshInterval: item.RefreshInterval, NextRefresh: item.NextRefresh,
 			FetchChannel: item.FetchChannel,
 		})
@@ -456,100 +469,65 @@ func (m *Manager) reconcileSubscriptionStateLocked(urls []string) {
 		if _, ok := active[rawURL]; !ok {
 			delete(m.items, rawURL)
 			delete(m.nodeCache, rawURL)
+			delete(m.scheduleBase, rawURL)
 		}
 	}
 }
 
-// Start begins the periodic refresh loop without fetching immediately. Manual
-// refresh remains available through RefreshNow regardless of the auto flag.
+// Start starts the catalog timer or subscribes the project to catalog results.
 func (m *Manager) Start() {
-	if m.fetchCoordinator != nil && m.fetchOwner != "" && m.unsubscribeFetch == nil {
-		m.unsubscribeFetch = m.fetchCoordinator.Subscribe(m.fetchOwner, func(rawURL string) {
-			if !m.beginFetchCallback() {
-				return
-			}
-			defer m.fetchCallbackWG.Done()
-			m.applySharedFetch(rawURL)
-		})
-		// Catch up a project started after another runtime already fetched the URL.
-		for _, rawURL := range m.baseCfg.Subscriptions {
-			if _, ok := m.fetchCoordinator.Get(rawURL); ok && m.beginFetchCallback() {
-				go func(rawURL string) { defer m.fetchCallbackWG.Done(); m.applySharedFetch(rawURL) }(rawURL)
-			}
-		}
-	}
-	if len(m.baseCfg.Subscriptions) == 0 {
-		m.logger.Infof("no subscriptions configured, refresh disabled")
-		m.persistState(false)
+	m.loopMu.Lock()
+	defer m.loopMu.Unlock()
+	if m.started || m.ctx.Err() != nil {
 		return
 	}
-
-	interval := m.baseCfg.SubscriptionRefresh.Interval
-	m.logger.Infof("starting subscription manager, auto-refresh=%v, interval=%s", m.baseCfg.SubscriptionRefresh.Enabled, interval)
-
-	m.loopMu.Lock()
-	if !m.stopped {
-		m.startRefreshLoopLocked(interval)
-	}
-	m.loopMu.Unlock()
+	m.started = true
 	m.persistState(false)
+	if m.scheduledRefresh {
+		if m.fetchCoordinator != nil {
+			m.unsubscribeFetch = m.fetchCoordinator.registerCatalog(m)
+			m.applyProjectSchedules()
+		}
+		m.loopWG.Go(m.refreshLoop)
+	} else if m.fetchCoordinator != nil && m.fetchOwner != "" {
+		m.unsubscribeFetch = m.fetchCoordinator.subscribe(m.fetchOwner, m.applySharedFetches)
+		if err := m.applySharedFetches(nil); err != nil {
+			m.logger.Warnf("应用全局订阅结果失败: %v", err)
+		}
+	}
 }
 
-// startRefreshLoopLocked starts one timer loop. The caller must hold loopMu.
-func (m *Manager) startRefreshLoopLocked(interval time.Duration) {
-	m.loopWG.Add(1)
-	go func() {
-		defer m.loopWG.Done()
-		m.refreshLoop(interval)
-	}()
-}
-
-// Stop stops the periodic refresh.
+// Stop drains refreshes before the owning runtime closes its box and store.
 func (m *Manager) Stop() {
 	m.loopMu.Lock()
-	m.stopped = true
-	if m.cancel != nil {
-		m.cancel()
-	}
-	m.loopWG.Wait()
-	m.loopMu.Unlock()
+	defer m.loopMu.Unlock()
+	m.cancel()
 	if m.unsubscribeFetch != nil {
 		m.unsubscribeFetch()
 		m.unsubscribeFetch = nil
 	}
-	m.fetchCallbackMu.Lock()
-	m.fetchCallbacksOff = true
-	m.fetchCallbackMu.Unlock()
-	// RefreshNow and synchronous configuration refreshes do not run inside the
-	// timer goroutine. Shared-result callbacks are also drained before the box
-	// manager and state store can be closed by the owning project runtime.
+	m.loopWG.Wait()
 	m.refreshMu.Lock()
-	m.refreshMu.Unlock()
-	m.fetchCallbackWG.Wait()
+	defer m.refreshMu.Unlock()
 
-	// Close idle connections
-	if m.httpClient != nil {
-		m.httpClient.CloseIdleConnections()
+	m.httpClient.CloseIdleConnections()
+	if m.scheduledRefresh {
+		m.applyPendingProjectSchedules()
 	}
 	m.persistState(true)
 }
 
-func (m *Manager) beginFetchCallback() bool {
-	m.fetchCallbackMu.Lock()
-	defer m.fetchCallbackMu.Unlock()
-	if m.fetchCallbacksOff {
-		return false
-	}
-	m.fetchCallbackWG.Add(1)
-	return true
-}
-
 // UpdateConfig hot-reloads subscription URLs and refresh settings without restart.
 func (m *Manager) UpdateConfig(urls []string, enabled bool, interval time.Duration) {
-	m.updateConfig(urls, enabled, interval, false)
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+	if m.ctx.Err() == nil {
+		m.updateConfig(urls, enabled, interval)
+	}
 }
 
-func (m *Manager) updateConfig(urls []string, enabled bool, interval time.Duration, triggerRefresh bool) {
+// The caller holds refreshMu across config changes and the resulting refresh.
+func (m *Manager) updateConfig(urls []string, enabled bool, interval time.Duration) {
 	urls = append([]string(nil), urls...)
 	m.mu.Lock()
 	renamedFrom, renamedTo, renamed := detectSubscriptionRename(m.items, urls)
@@ -559,6 +537,10 @@ func (m *Manager) updateConfig(urls []string, enabled bool, interval time.Durati
 		if cached, ok := m.nodeCache[renamedFrom]; ok {
 			m.nodeCache[renamedTo] = cached
 			delete(m.nodeCache, renamedFrom)
+		}
+		if base, ok := m.scheduleBase[renamedFrom]; ok {
+			m.scheduleBase[renamedTo] = base
+			delete(m.scheduleBase, renamedFrom)
 		}
 		if info, ok := m.items[renamedFrom]; ok {
 			delete(m.items, renamedFrom)
@@ -592,40 +574,15 @@ func (m *Manager) updateConfig(urls []string, enabled bool, interval time.Durati
 	m.mu.Unlock()
 	m.saveNodeCache(cacheSnapshot)
 	m.persistState(true)
-
-	// Restart the refresh loop with new settings
-	m.loopMu.Lock()
-	if m.cancel != nil {
-		m.cancel()
-	}
-	m.loopWG.Wait()
-	if !m.stopped {
-		ctx, cancel := context.WithCancel(context.Background())
-		m.mu.Lock()
-		m.ctx = ctx
-		m.cancel = cancel
-		m.manualRefresh = make(chan struct{}, 1)
-		m.mu.Unlock()
-	}
-
-	// Always start the refresh loop to handle the immediate refresh signal. An
-	// empty URL list is also refreshed so stale subscription nodes are removed.
-	m.logger.Infof("subscription config updated: %d URLs, enabled=%v, interval=%s", len(urls), enabled, m.baseCfg.SubscriptionRefresh.Interval)
-	if !m.stopped {
-		m.startRefreshLoopLocked(m.baseCfg.SubscriptionRefresh.Interval)
-	}
-	m.loopMu.Unlock()
-
-	if triggerRefresh {
-		// Always trigger an immediate fetch after an asynchronous config update,
-		// regardless of the auto-refresh flag.
-		select {
-		case m.manualRefresh <- struct{}{}:
-			m.logger.Infof("triggered immediate refresh after config update")
-		default:
-			// A refresh is already pending
+	if m.scheduledRefresh && m.fetchCoordinator != nil {
+		m.fetchCoordinator.retain(urls)
+		if renamed {
+			if err := m.fetchCoordinator.update(m.sharedFetchResults([]string{renamedTo}), true); err != nil {
+				m.logger.Warnf("同步改名后的订阅失败: %v", err)
+			}
 		}
 	}
+	m.wakeSchedule()
 }
 
 func detectSubscriptionRename(items map[string]monitor.SubscriptionInfo, urls []string) (string, string, bool) {
@@ -674,16 +631,8 @@ func (m *Manager) UpdateConfigAndRefreshSelected(urls []string, enabled bool, in
 }
 
 func (m *Manager) updateConfigAndRefresh(urls []string, enabled bool, interval time.Duration, refreshURLs []string) error {
-	m.updateConfig(urls, enabled, interval, false)
-	if len(refreshURLs) > 0 {
-		m.doRefreshSelectedWithForce(refreshURLs, true)
-	} else {
-		m.doRefresh(true)
-	}
-	if status := m.Status(); status.LastError != "" {
-		return fmt.Errorf("刷新失败: %s", status.LastError)
-	}
-	return nil
+	_, err := m.manualRefresh(refreshURLs, func() { m.updateConfig(urls, enabled, interval) })
+	return err
 }
 
 // SetSubscriptionEnabled pauses or restores one subscription using its local
@@ -691,6 +640,9 @@ func (m *Manager) updateConfigAndRefresh(urls []string, enabled bool, interval t
 func (m *Manager) SetSubscriptionEnabled(rawURL string, enabled bool) error {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
+	if err := m.ctx.Err(); err != nil {
+		return err
+	}
 
 	m.mu.Lock()
 	found := false
@@ -779,20 +731,28 @@ func (m *Manager) SetSubscriptionEnabled(rawURL string, enabled bool) error {
 	return nil
 }
 
-// SyncPauseState installs the close lists owned by the config that persists
-// them. A manager created on a snapshot of that config never observes a toggle
-// the API writes straight onto the original, so a later save from the snapshot
-// would resurrect a close the operator already lifted.
-func (m *Manager) SyncPauseState(manualDisabled, autoDisabled []string) {
-	if m == nil {
+// Read the catalog settings after any pending refresh has persisted its
+// lifecycle changes and updated the shared config.
+func (m *Manager) SyncCatalogSettings(shared *config.Config, sharedMu *sync.RWMutex) {
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+	if m.ctx.Err() != nil {
 		return
 	}
+	if sharedMu != nil {
+		sharedMu.RLock()
+	}
 	m.mu.Lock()
-	m.baseCfg.DisabledSubscriptions = append([]string(nil), manualDisabled...)
-	m.baseCfg.AutoDisabledSubscriptions = append([]string(nil), autoDisabled...)
+	m.baseCfg.DisabledSubscriptions = slices.Clone(shared.DisabledSubscriptions)
+	m.baseCfg.AutoDisabledSubscriptions = slices.Clone(shared.AutoDisabledSubscriptions)
+	m.baseCfg.SubscriptionUpdates = config.CloneSubscriptionUpdates(shared.SubscriptionUpdates)
 	m.reconcileSchedulesLocked(time.Now())
 	m.mu.Unlock()
+	if sharedMu != nil {
+		sharedMu.RUnlock()
+	}
 	m.wakeSchedule()
+	m.persistState(true)
 }
 
 // EnableBlockReason reports why a subscription may not be enabled right now.
@@ -815,11 +775,42 @@ func subscriptionInactiveReason(info monitor.SubscriptionInfo) string {
 
 // RefreshNow triggers an immediate refresh.
 func (m *Manager) RefreshNow() error {
-	m.doRefresh(true)
-	if status := m.Status(); status.LastError != "" {
-		return fmt.Errorf("刷新失败: %s", status.LastError)
+	_, err := m.manualRefresh(nil, nil)
+	return err
+}
+
+func (m *Manager) RefreshSelected(urls []string) (monitor.SubscriptionRefreshResult, error) {
+	if len(urls) == 0 {
+		return monitor.SubscriptionRefreshResult{FailedURLs: []string{}}, nil
 	}
-	return nil
+	return m.manualRefresh(urls, nil)
+}
+
+func (m *Manager) manualRefresh(urls []string, updateConfig func()) (monitor.SubscriptionRefreshResult, error) {
+	m.refreshMu.Lock()
+	if updateConfig != nil && m.ctx.Err() == nil {
+		updateConfig()
+	}
+	completed, err := m.refreshSubscriptions(urls, false)
+	m.mu.RLock()
+	result := monitor.SubscriptionRefreshResult{FailedURLs: []string{}, SyncError: m.status.LastSyncError}
+	m.mu.RUnlock()
+	var catalog *Manager
+	if !m.scheduledRefresh && m.fetchCoordinator != nil && len(completed) > 0 {
+		catalog = m.fetchCoordinator.recordProjectSuccesses(completed)
+	}
+	// The catalog may be waiting for this project to apply a global refresh.
+	// Release the project lock before asking the catalog to persist its deadlines.
+	m.refreshMu.Unlock()
+	if catalog != nil {
+		catalog.applyProjectSchedules()
+	}
+	for _, rawURL := range urls {
+		if _, ok := completed[rawURL]; !ok {
+			result.FailedURLs = append(result.FailedURLs, rawURL)
+		}
+	}
+	return result, err
 }
 
 // Status returns the current refresh status.
@@ -863,148 +854,142 @@ func (m *Manager) Subscriptions() []monitor.SubscriptionInfo {
 	return result
 }
 
-// doRefresh performs a single refresh operation. The optional argument is
-// true for an explicit/manual refresh and false for a timer tick.
-func (m *Manager) doRefresh(force ...bool) {
-	forceFetch := len(force) > 0 && force[0]
-	m.doRefreshSelectedWithForce(nil, forceFetch)
-}
-
-// doRefreshSelected refreshes only the supplied URLs. A nil list preserves the
-// existing full-refresh behavior used by timers and manual refresh requests.
-func (m *Manager) doRefreshSelected(refreshURLs []string) {
-	m.doRefreshSelectedWithForce(refreshURLs, false)
-}
-
-func (m *Manager) doRefreshSelectedWithForce(refreshURLs []string, forceFetch bool) {
-	// Serialize refreshes so a configuration update that arrives during an
-	// automatic refresh still gets its own completed pass.
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
-	m.mu.RLock()
-	previousCache := cloneSubscriptionNodeCache(m.nodeCache)
-	m.mu.RUnlock()
-	committed := false
-
+// refreshSubscriptions fetches a manual selection or the URLs due on the catalog
+// timer. The caller holds refreshMu through the update and its publication.
+func (m *Manager) refreshSubscriptions(refreshURLs []string, automatic bool) (map[string]time.Time, error) {
+	if err := m.ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	m.status.IsRefreshing = true
+	m.status.LastSyncError = ""
+	previousCache := cloneSubscriptionNodeCache(m.nodeCache)
+	previousItems := cloneSubscriptionItems(m.items)
+	previousAutoDisabled := append([]string(nil), m.baseCfg.AutoDisabledSubscriptions...)
 	m.mu.Unlock()
-
 	defer func() {
-		if !committed {
-			m.restoreNodeCache(previousCache)
-		}
 		m.mu.Lock()
 		m.status.IsRefreshing = false
-		m.status.RefreshCount++
-		m.reconcileSchedulesLocked(time.Now())
 		m.mu.Unlock()
 		m.wakeSchedule()
-		m.persistState(true)
-		m.notifyRefreshObserver()
 	}()
 
-	m.logger.Infof("starting subscription refresh")
-
-	var nodes []config.NodeConfig
-	var err error
-	if refreshURLs == nil {
-		// Timed and manual refreshes still fetch every active subscription.
-		nodes, err = m.fetchAllSubscriptions(forceFetch)
-	} else {
-		m.logger.Infof("refreshing %d selected subscription(s)", len(refreshURLs))
-		nodes, err = m.fetchSubscriptions(refreshURLs, forceFetch)
+	results := m.fetchSubscriptions(refreshURLs)
+	if err := m.ctx.Err(); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		m.logger.Errorf("获取订阅失败: %v", err)
-		m.mu.Lock()
-		m.status.LastError = err.Error()
-		m.status.LastRefresh = time.Now()
-		m.mu.Unlock()
-		return
-	}
-
-	activeNodeCount := countEnabledNodes(nodes)
-	m.logger.Infof("prepared %d active nodes (%d cached total) from subscriptions", activeNodeCount, len(nodes))
-
-	// Write subscription nodes to nodes.txt
-	nodesFilePath := m.getNodesFilePath()
-	if err := m.writeNodesToFile(nodesFilePath, nodes); err != nil {
-		m.logger.Errorf("写入 nodes.txt 失败: %v", err)
-		m.mu.Lock()
-		m.status.LastError = fmt.Sprintf("写入 nodes.txt 失败: %v", err)
-		m.status.LastRefresh = time.Now()
-		m.mu.Unlock()
-		return
-	}
-	m.logger.Infof("written %d nodes to %s", len(nodes), nodesFilePath)
-
-	// Update hash and mod time after writing
-	newHash := m.computeNodesHash(nodes)
 	m.mu.Lock()
-	m.lastSubHash = newHash
-	if info, err := os.Stat(nodesFilePath); err == nil {
-		m.lastNodesModTime = info.ModTime()
-	} else {
-		m.lastNodesModTime = time.Now()
-	}
-	m.status.NodesModified = false
+	refreshErr := m.recordFetchResultsLocked(results)
+	nodes := m.cachedNodesForConfigLocked()
 	m.mu.Unlock()
 
-	// Get current port mapping to preserve existing node ports
-	portMap := m.boxMgr.CurrentPortMap()
-
-	// Create new config with updated nodes
-	newCfg := m.createNewConfig(nodes)
-	m.mu.RLock()
-	allSubscriptionsPaused := len(m.baseCfg.Subscriptions) > 0 && len(m.baseCfg.ActiveSubscriptions()) == 0
-	pausedURLs := append([]string(nil), m.baseCfg.DisabledSubscriptions...)
-	m.mu.RUnlock()
-	if activeNodeCount == 0 && allSubscriptionsPaused {
-		if monitorMgr := m.boxMgr.MonitorManager(); monitorMgr != nil {
-			for _, rawURL := range pausedURLs {
-				monitorMgr.SetSubscriptionEnabled(rawURL, false)
+	if refreshErr == nil {
+		if err := m.reloadSubscriptionNodes(nodes); err != nil {
+			refreshErr = err
+			m.mu.Lock()
+			m.nodeCache = previousCache
+			m.items = previousItems
+			m.baseCfg.AutoDisabledSubscriptions = previousAutoDisabled
+			for _, result := range results {
+				item := m.items[result.url]
+				item.LastRefresh = result.info.LastRefresh
+				item.LastError = err.Error()
+				if result.err != nil {
+					item.LastError = result.err.Error()
+				}
+				if monitor.SubscriptionStatusCloseReason(item.Status) == "" {
+					item.Status = "error"
+				}
+				m.items[result.url] = item
 			}
+			nodes = m.cachedNodesForConfigLocked()
+			m.mu.Unlock()
+			m.restoreNodesFile(nodes)
 		}
-		m.mu.Lock()
-		m.status.LastRefresh = time.Now()
-		m.status.NodeCount = 0
-		m.status.LastError = ""
-		m.mu.Unlock()
-		committed = true
-		m.logger.Infof("subscription refresh completed, no active subscription nodes")
-		return
-	}
-
-	// Trigger BoxManager reload with port preservation
-	if err := m.boxMgr.ReloadWithPortMap(newCfg, portMap); err != nil {
-		m.logger.Errorf("重新加载失败: %v", err)
-		m.mu.Lock()
-		m.status.LastError = err.Error()
-		m.status.LastRefresh = time.Now()
-		m.mu.Unlock()
-		return
 	}
 
 	m.mu.Lock()
 	m.status.LastRefresh = time.Now()
-	m.status.NodeCount = activeNodeCount
+	m.status.NodeCount = countEnabledNodes(nodes)
 	m.status.LastError = ""
+	if refreshErr != nil {
+		m.status.LastError = refreshErr.Error()
+		m.logger.Warnf("更新订阅失败: %v", refreshErr)
+	}
+	m.status.RefreshCount++
+	// Record each URL's own completion time, after its nodes have been applied.
+	// Timed attempts also rearm failures so an overdue URL cannot spin.
+	completed := make(map[string]time.Time, len(results))
+	for _, result := range results {
+		if automatic || (refreshErr == nil && result.err == nil && result.info.LastError == "") {
+			completed[result.url] = result.info.LastRefresh
+		}
+	}
+	if m.scheduledRefresh {
+		m.advanceSchedulesLocked(completed)
+	}
+	m.reconcileSchedulesLocked(time.Now())
 	m.mu.Unlock()
-	committed = true
+	m.persistRefresh(previousAutoDisabled)
 
-	m.logger.Infof("subscription refresh completed, %d nodes active", activeNodeCount)
+	var syncErr error
+	if m.refreshObserver != nil {
+		if err := m.refreshObserver(); err != nil {
+			syncErr = fmt.Errorf("同步全局订阅目录失败: %w", err)
+		}
+	}
+	if m.scheduledRefresh && m.fetchCoordinator != nil {
+		urls := make([]string, 0, len(results))
+		for _, result := range results {
+			urls = append(urls, result.url)
+		}
+		syncErr = errors.Join(syncErr, m.fetchCoordinator.update(m.sharedFetchResults(urls), true))
+	}
+	if syncErr != nil {
+		m.mu.Lock()
+		m.status.LastSyncError = syncErr.Error()
+		m.mu.Unlock()
+		m.logger.Warnf("同步全局订阅结果失败: %v", syncErr)
+	}
+	return completed, refreshErr
 }
 
-func (m *Manager) restoreNodeCache(snapshot map[string][]config.NodeConfig) {
+func (m *Manager) persistRefresh(previousAutoDisabled []string) {
+	m.mu.RLock()
+	cache := cloneSubscriptionNodeCache(m.nodeCache)
+	cfg := *m.baseCfg
+	m.mu.RUnlock()
+	m.saveNodeCache(cache)
+	if !slices.Equal(cfg.AutoDisabledSubscriptions, previousAutoDisabled) {
+		if err := cfg.SaveSubscriptionAutoDisabled(); err != nil {
+			m.logger.Warnf("保存订阅自动状态失败: %v", err)
+		}
+	}
+	m.persistState(true)
+}
+
+func (m *Manager) reloadSubscriptionNodes(nodes []config.NodeConfig) error {
+	nodesPath := m.getNodesFilePath()
+	if err := m.writeNodesToFile(nodesPath, nodes); err != nil {
+		return fmt.Errorf("写入订阅节点文件失败: %w", err)
+	}
+	portMap := m.boxMgr.CurrentPortMap()
+	if err := m.boxMgr.ReloadWithPortMap(m.createNewConfig(nodes), portMap); err != nil {
+		return fmt.Errorf("重新加载订阅节点失败: %w", err)
+	}
 	m.mu.Lock()
-	m.nodeCache = cloneSubscriptionNodeCache(snapshot)
-	nodes := m.cachedNodesForConfigLocked()
-	cacheSnapshot := cloneSubscriptionNodeCache(m.nodeCache)
+	m.lastSubHash = m.computeNodesHash(nodes)
+	if info, err := os.Stat(nodesPath); err == nil {
+		m.lastNodesModTime = info.ModTime()
+	}
+	m.status.NodesModified = false
 	m.mu.Unlock()
-	m.saveNodeCache(cacheSnapshot)
+	return nil
+}
+
+func (m *Manager) restoreNodesFile(nodes []config.NodeConfig) {
 	if err := m.writeNodesToFile(m.getNodesFilePath(), nodes); err != nil {
-		m.logger.Warnf("刷新回滚后恢复订阅兼容文件失败: %v", err)
+		m.logger.Warnf("回滚订阅节点文件失败: %v", err)
 	}
 }
 
@@ -1136,123 +1121,110 @@ func parseSubscriptionUserInfo(header string, info *monitor.SubscriptionInfo) {
 	}
 }
 
-func (m *Manager) fetchSubscription(ctx context.Context, rawURL string, timeout time.Duration, forceFetch bool) subscriptionFetchResult {
-	if m.fetchCoordinator != nil {
+// applySharedFetches imports completed catalog results for the subscriptions
+// this project uses. An empty selection catches up from the persisted catalog.
+func (m *Manager) applySharedFetches(urls []string) error {
+	if urls != nil {
 		m.mu.RLock()
-		maxAge := m.baseCfg.SubscriptionUpdate(rawURL).Interval
-		m.mu.RUnlock()
-		if maxAge <= 0 {
-			maxAge = time.Hour
-		}
-		return m.fetchCoordinator.Fetch(ctx, m.fetchOwner, rawURL, maxAge, forceFetch, func(fetchCtx context.Context) subscriptionFetchResult {
-			return m.fetchSubscriptionDirect(fetchCtx, rawURL, timeout)
+		member := slices.ContainsFunc(urls, func(rawURL string) bool {
+			_, ok := m.items[rawURL]
+			return ok
 		})
-	}
-	result := m.fetchSubscriptionDirect(ctx, rawURL, timeout)
-	result.info.LastRefresh = time.Now()
-	return result
-}
-
-// applySharedFetch imports a response obtained by another project, updates
-// this project's local cache, and reloads its runtime without another network
-// request. The project's own status and state store remain independent.
-func (m *Manager) applySharedFetch(rawURL string) {
-	if m.fetchCoordinator == nil {
-		return
+		m.mu.RUnlock()
+		if !member {
+			return nil
+		}
 	}
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
-
-	// Read the cache only after taking the project refresh gate. If two global
-	// updates arrive close together, every queued callback then imports the
-	// latest response instead of allowing an older response to win last.
-	result, ok := m.fetchCoordinator.Get(rawURL)
-	if !ok || result.err != nil {
-		return
-	}
-	m.mu.RLock()
-	configured := false
-	for _, configuredURL := range m.baseCfg.Subscriptions {
-		if configuredURL == rawURL {
-			configured = true
-			break
-		}
-	}
-	m.mu.RUnlock()
-	if !configured {
-		return
-	}
-	if m.boxMgr == nil {
-		return
-	}
-	m.mu.RLock()
-	alreadyApplied := m.sharedFetchAlreadyAppliedLocked(result)
-	m.mu.RUnlock()
-	if alreadyApplied {
-		return
+	if m.ctx.Err() != nil {
+		return nil
 	}
 
-	m.mu.RLock()
+	m.mu.Lock()
+	if urls == nil {
+		urls = m.baseCfg.Subscriptions
+	}
+	updates := m.fetchCoordinator.results(urls)
+	updates = slices.DeleteFunc(updates, func(update sharedFetchResult) bool {
+		current, configured := m.items[update.info.URL]
+		return !configured || (!update.info.LastRefresh.After(current.LastRefresh) &&
+			m.baseCfg.SubscriptionGloballyAutoDisabled(update.info.URL) == update.autoDisabled)
+	})
+	if len(updates) == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	previousNodes := m.cachedNodesForConfigLocked()
 	previousCache := cloneSubscriptionNodeCache(m.nodeCache)
 	previousItems := cloneSubscriptionItems(m.items)
-	m.mu.RUnlock()
-
-	// Match fetchSubscriptions: an expired or exhausted subscription must drop
-	// its old nodes, while an active response replaces only this URL's cache.
-	m.mu.Lock()
-	if result.info.Status == "active" {
-		m.nodeCache[rawURL] = append([]config.NodeConfig(nil), result.nodes...)
-		m.baseCfg.SetSubscriptionAutoDisabled(rawURL, false)
-	} else if result.info.Status == "expired" || result.info.Status == "quota_exhausted" {
-		delete(m.nodeCache, rawURL)
-		m.baseCfg.SetSubscriptionAutoDisabled(rawURL, true)
-		result.info.Enabled = false
-	} else {
-		m.mu.Unlock()
-		return
+	previousCfg := *m.baseCfg
+	previousCfg.AutoDisabledSubscriptions = append([]string(nil), m.baseCfg.AutoDisabledSubscriptions...)
+	var lastRefresh time.Time
+	var lastError string
+	var gateChanged bool
+	for _, update := range updates {
+		item := update.info
+		rawURL := item.URL
+		previousGate := m.baseCfg.SubscriptionGloballyDisabled(rawURL)
+		m.baseCfg.SetInheritedSubscriptionAutoDisabled(rawURL, update.autoDisabled)
+		gateChanged = gateChanged || previousGate != m.baseCfg.SubscriptionGloballyDisabled(rawURL)
+		current := m.items[rawURL]
+		if !item.LastRefresh.After(current.LastRefresh) {
+			continue
+		}
+		if item.Status == "error" && (current.LastSuccess.After(item.LastSuccess) ||
+			(item.LastSuccess.IsZero() && len(update.nodes) == 0 && !update.autoDisabled)) {
+			// A failed catalog attempt can still carry a successful update the
+			// project missed, but must preserve fresher project-local data.
+			item = carryOverSubscriptionLimits(current, item)
+			item.FetchChannel = current.FetchChannel
+			item.LastSuccess = current.LastSuccess
+		} else {
+			m.baseCfg.SetSubscriptionAutoDisabled(rawURL, false)
+			m.nodeCache[rawURL] = append([]config.NodeConfig(nil), update.nodes...)
+		}
+		m.items[rawURL] = item
+		if item.LastRefresh.After(lastRefresh) {
+			lastRefresh = item.LastRefresh
+		}
+		if item.LastError != "" {
+			lastError = item.LastError
+		}
 	}
-	result.info.Enabled = m.baseCfg.SubscriptionEnabled(rawURL)
-	m.items[rawURL] = result.info
 	m.reconcileSchedulesLocked(time.Now())
 	nodes := m.cachedNodesForConfigLocked()
-	cacheSnapshot := cloneSubscriptionNodeCache(m.nodeCache)
 	m.status.IsRefreshing = true
 	m.mu.Unlock()
-	m.saveNodeCache(cacheSnapshot)
-	if err := m.baseCfg.SaveSubscriptionAutoDisabled(); err != nil {
-		m.logger.Warnf("保存订阅自动状态失败: %v", err)
-	}
-	if err := m.writeNodesToFile(m.getNodesFilePath(), nodes); err != nil {
-		m.logger.Warnf("写入共享订阅缓存失败: %v", err)
-		m.restoreSharedFetchState(previousCache, previousItems, err)
-		return
+
+	if gateChanged || !slices.Equal(previousNodes, nodes) {
+		if err := m.reloadSubscriptionNodes(nodes); err != nil {
+			m.mu.Lock()
+			m.nodeCache = previousCache
+			m.items = previousItems
+			m.baseCfg.AutoDisabledSubscriptions = previousCfg.AutoDisabledSubscriptions
+			m.baseCfg.CopyInheritedSubscriptionDisables(&previousCfg)
+			m.status.IsRefreshing = false
+			m.status.LastError = err.Error()
+			m.mu.Unlock()
+			m.restoreNodesFile(previousNodes)
+			return err
+		}
 	}
 
-	newHash := m.computeNodesHash(nodes)
-	portMap := m.boxMgr.CurrentPortMap()
-	if err := m.boxMgr.ReloadWithPortMap(m.createNewConfig(nodes), portMap); err != nil {
-		m.logger.Warnf("应用共享订阅刷新结果失败: %v", err)
-		m.restoreSharedFetchState(previousCache, previousItems, err)
-		return
-	}
-	if info, err := os.Stat(m.getNodesFilePath()); err == nil {
-		m.mu.Lock()
-		m.lastNodesModTime = info.ModTime()
-		m.mu.Unlock()
-	}
 	m.mu.Lock()
-	m.lastSubHash = newHash
 	m.status.IsRefreshing = false
-	m.status.LastRefresh = time.Now()
+	if lastRefresh.After(m.status.LastRefresh) {
+		m.status.LastRefresh = lastRefresh
+	}
 	m.status.NodeCount = countEnabledNodes(nodes)
-	m.status.LastError = ""
-	m.status.NodesModified = false
+	if !lastRefresh.IsZero() {
+		m.status.LastError = lastError
+	}
 	m.status.RefreshCount++
-	m.reconcileSchedulesLocked(time.Now())
 	m.mu.Unlock()
-	m.wakeSchedule()
-	m.persistState(true)
-	m.notifyRefreshObserver()
+	m.persistRefresh(previousCfg.AutoDisabledSubscriptions)
+	return nil
 }
 
 func cloneSubscriptionItems(source map[string]monitor.SubscriptionInfo) map[string]monitor.SubscriptionInfo {
@@ -1261,52 +1233,6 @@ func cloneSubscriptionItems(source map[string]monitor.SubscriptionInfo) map[stri
 		cloned[rawURL] = info
 	}
 	return cloned
-}
-
-func (m *Manager) sharedFetchAlreadyAppliedLocked(result subscriptionFetchResult) bool {
-	current, ok := m.items[result.url]
-	if !ok || current.Status != result.info.Status || !current.LastRefresh.Equal(result.info.LastRefresh) {
-		return false
-	}
-	switch result.info.Status {
-	case "active":
-		return equalSubscriptionNodes(m.nodeCache[result.url], result.nodes)
-	case "expired", "quota_exhausted":
-		return len(m.nodeCache[result.url]) == 0
-	default:
-		return false
-	}
-}
-
-func equalSubscriptionNodes(left, right []config.NodeConfig) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *Manager) restoreSharedFetchState(cache map[string][]config.NodeConfig, items map[string]monitor.SubscriptionInfo, cause error) {
-	m.mu.Lock()
-	m.nodeCache = cloneSubscriptionNodeCache(cache)
-	m.items = cloneSubscriptionItems(items)
-	nodes := m.cachedNodesForConfigLocked()
-	cacheSnapshot := cloneSubscriptionNodeCache(m.nodeCache)
-	m.status.IsRefreshing = false
-	m.status.LastRefresh = time.Now()
-	m.status.NodeCount = countEnabledNodes(nodes)
-	m.status.LastError = cause.Error()
-	m.status.RefreshCount++
-	m.mu.Unlock()
-	m.saveNodeCache(cacheSnapshot)
-	if err := m.writeNodesToFile(m.getNodesFilePath(), nodes); err != nil {
-		m.logger.Warnf("恢复共享订阅状态失败: %v", err)
-	}
-	m.persistState(true)
 }
 
 // fetchSubscriptionDirect fetches one subscription using the default rule
@@ -1583,87 +1509,31 @@ func countEnabledNodes(nodes []config.NodeConfig) int {
 	return count
 }
 
-// fetchAllSubscriptions runs a full refresh while retaining a separate cache
-// and lifecycle state for each subscription. forceFetch distinguishes a manual
-// "update all" (true) from the timer tick (false), which decides whether a
-// manually paused subscription is contacted too.
-func (m *Manager) fetchAllSubscriptions(forceFetch bool) ([]config.NodeConfig, error) {
-	return m.fetchSubscriptions(nil, forceFetch)
-}
-
-// fetchSubscriptions fetches the subscriptions a pass should contact. A nil
-// request means a full refresh whose scope follows forceFetch; a non-nil
-// request is an explicit (manual) update of specific URLs and may reach any
-// configured subscription, so existing remote subscriptions are not contacted
-// again during incremental config updates.
-func (m *Manager) fetchSubscriptions(requestedURLs []string, forceFetch bool) ([]config.NodeConfig, error) {
+// fetchSubscriptions contacts each selected URL once. A nil selection updates
+// every configured URL, including those paused by the operator.
+func (m *Manager) fetchSubscriptions(requestedURLs []string) []subscriptionFetchResult {
 	m.mu.RLock()
-	active := m.baseCfg.ActiveSubscriptions()
 	configured := append([]string(nil), m.baseCfg.Subscriptions...)
 	timeout := m.baseCfg.SubscriptionRefresh.Timeout
 	concurrency := m.baseCfg.SubscriptionRefresh.FetchConcurrency
-	ctx := m.ctx
-	// A subscription closed by the traffic/expiry rule is no longer active, yet
-	// it must stay refreshable or its metadata could never recover and the
-	// enable toggle would stay blocked forever. Collect those so both the timed
-	// refresh and an explicit request can still contact them.
-	//
-	// Only rule-driven closes qualify. A subscription the operator paused by hand
-	// must never be reopened by a refresh, and a close inherited from the shared
-	// catalog is not this project's decision to undo. The quota/expiry metadata
-	// stays part of the test so a close recorded by an older version — which had
-	// no rule-driven list — still recovers on its own.
-	autoClosed := make(map[string]struct{})
-	for _, rawURL := range configured {
-		if m.baseCfg.SubscriptionEnabled(rawURL) {
-			continue
-		}
-		if m.baseCfg.SubscriptionManuallyDisabled(rawURL) || m.baseCfg.SubscriptionGloballyManuallyDisabled(rawURL) {
-			continue
-		}
-		if m.baseCfg.SubscriptionAutoDisabled(rawURL) || subscriptionInactiveReason(m.items[rawURL]) != "" {
-			autoClosed[rawURL] = struct{}{}
-		}
-	}
 	m.mu.RUnlock()
 
-	// Which subscriptions a pass contacts depends on who asked:
-	//   - an explicit request is a manual update and may reach any configured
-	//     subscription, including one the user paused or that was auto-closed;
-	//   - a manual full refresh (forceFetch) covers every configured one, so
-	//     "update all" matches the per-subscription manual update;
-	//   - the timed refresh keeps the enabled subscriptions fresh plus the ones
-	//     auto-closed by the traffic/expiry rule, so an exhausted or expired
-	//     subscription can recover on its own, while a manually paused one is
-	//     never contacted by the timer.
-	urls := append([]string(nil), active...)
-	switch {
-	case requestedURLs != nil:
-		configuredSet := make(map[string]struct{}, len(configured))
+	urls := configured
+	if requestedURLs != nil {
+		known := make(map[string]bool, len(configured))
 		for _, rawURL := range configured {
-			configuredSet[rawURL] = struct{}{}
+			known[rawURL] = true
 		}
-		selected := make([]string, 0, len(requestedURLs))
-		seen := make(map[string]struct{}, len(requestedURLs))
+		urls = make([]string, 0, len(requestedURLs))
 		for _, rawURL := range requestedURLs {
-			if _, ok := configuredSet[rawURL]; !ok {
-				continue
-			}
-			if _, ok := seen[rawURL]; ok {
-				continue
-			}
-			seen[rawURL] = struct{}{}
-			selected = append(selected, rawURL)
-		}
-		urls = selected
-	case forceFetch:
-		urls = configured
-	default:
-		for _, rawURL := range configured {
-			if _, ok := autoClosed[rawURL]; ok {
+			if known[rawURL] {
 				urls = append(urls, rawURL)
+				delete(known, rawURL)
 			}
 		}
+	}
+	if len(urls) == 0 {
+		return nil
 	}
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -1671,109 +1541,69 @@ func (m *Manager) fetchSubscriptions(requestedURLs []string, forceFetch bool) ([
 	if concurrency <= 0 {
 		concurrency = 8
 	}
-	if concurrency > len(urls) && len(urls) > 0 {
-		concurrency = len(urls)
-	}
-	if len(urls) == 0 {
-		m.mu.Lock()
-		nodes := m.cachedNodesForConfigLocked()
-		m.mu.Unlock()
-		return nodes, nil
-	}
 
 	results := make([]subscriptionFetchResult, len(urls))
-	sem := make(chan struct{}, concurrency)
+	sem := make(chan struct{}, min(concurrency, len(urls)))
 	var wg sync.WaitGroup
-	for i, rawURL := range urls {
-		wg.Add(1)
-		go func(index int, subscriptionURL string) {
-			defer wg.Done()
+	for index, rawURL := range urls {
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[index] = m.fetchSubscription(ctx, subscriptionURL, timeout, forceFetch)
-		}(i, rawURL)
+			result := m.fetchSubscriptionDirect(m.ctx, rawURL, timeout)
+			result.info.LastRefresh = time.Now()
+			results[index] = result
+		})
 	}
 	wg.Wait()
+	return results
+}
 
-	failed := 0
-	directCount := 0
-	proxyCount := 0
-	autoDisabled := false
-	autoRecovered := false
+// The caller holds mu. Failed fetches keep the last usable metadata and nodes.
+func (m *Manager) recordFetchResultsLocked(results []subscriptionFetchResult) error {
+	if len(results) == 0 {
+		return nil
+	}
+	failed, direct, proxy := 0, 0, 0
 	var lastErr error
-	m.mu.Lock()
 	for _, result := range results {
-		if result.err == nil {
-			// Count how each subscription was actually obtained so the refresh
-			// summary can show how much the proxy fallback was needed.
-			if result.channel == FetchChannelProjectProxy || result.channel == FetchChannelSystemProxy {
-				proxyCount++
-			} else {
-				directCount++
-			}
-		}
-		if result.err != nil {
+		rawURL := result.url
+		previous := m.items[rawURL]
+		result.info.AutoUpdate = previous.AutoUpdate
+		result.info.RefreshInterval = previous.RefreshInterval
+		result.info.NextRefresh = previous.NextRefresh
+		switch {
+		case result.err != nil:
 			failed++
 			lastErr = result.err
-			// A failed fetch carries no fresh metadata, so keep the quota and
-			// expiry we already learned. Overwriting them with zeroes would make
-			// an exhausted subscription look unlimited and let it be enabled
-			// again after a transient network error.
-			result.info = carryOverSubscriptionLimits(m.items[result.url], result.info)
-			if cached := m.nodeCache[result.url]; len(cached) > 0 {
-				result.nodes = append([]config.NodeConfig(nil), cached...)
-				result.info.NodeCount = len(cached)
-				result.info.Included = true
-				m.logger.Warnf("订阅 %s 刷新失败；保留 %d 个缓存节点: %v", config.RedactURL(result.url), len(cached), result.err)
-			}
-		} else if result.info.Status == "active" {
-			m.nodeCache[result.url] = append([]config.NodeConfig(nil), result.nodes...)
-			// A subscription the traffic/expiry rule had closed recovers as soon
-			// as a refresh shows it usable again: a renewed quota or a new expiry
-			// date reopens it without a manual step. A subscription the operator
-			// paused by hand is never in autoClosed, so it stays paused no matter
-			// how often it is refreshed.
-			if _, wasAutoClosed := autoClosed[result.url]; wasAutoClosed {
-				m.baseCfg.SetSubscriptionAutoDisabled(result.url, false)
-				result.info.Enabled = m.baseCfg.SubscriptionEnabled(result.url)
-				autoRecovered = true
-			}
-		} else {
-			// Expired and quota-exhausted subscriptions must not retain stale nodes.
-			delete(m.nodeCache, result.url)
-			result.nodes = nil
-			result.info.Included = false
-			if result.info.Status == "expired" || result.info.Status == "quota_exhausted" {
-				m.baseCfg.SetSubscriptionAutoDisabled(result.url, true)
-				result.info.Enabled = m.baseCfg.SubscriptionEnabled(result.url)
-				autoDisabled = true
-			}
+			result.info = carryOverSubscriptionLimits(previous, result.info)
+			result.info.FetchChannel = previous.FetchChannel
+			result.info.LastSuccess = previous.LastSuccess
+		case result.channel == FetchChannelProjectProxy || result.channel == FetchChannelSystemProxy:
+			proxy++
+		default:
+			direct++
 		}
-		m.items[result.url] = result.info
-	}
-	if len(results) > 0 {
-		m.status.LastFetchDirect = directCount
-		m.status.LastFetchProxy = proxyCount
-		m.status.LastFetchFailed = failed
-	}
-	m.reconcileSchedulesLocked(time.Now())
-	allNodes := m.cachedNodesForConfigLocked()
-	cacheSnapshot := cloneSubscriptionNodeCache(m.nodeCache)
-	m.mu.Unlock()
-	if len(results) > 0 {
-		m.logger.Infof("订阅更新结果: 直连成功 %d，经代理成功 %d，失败 %d", directCount, proxyCount, failed)
-	}
-	m.saveNodeCache(cacheSnapshot)
-	if autoDisabled || autoRecovered {
-		if err := m.baseCfg.SaveSubscriptionAutoDisabled(); err != nil {
-			m.logger.Warnf("保存订阅自动状态失败: %v", err)
-		}
-	}
 
-	if failed == len(results) && countEnabledNodes(allNodes) == 0 && lastErr != nil {
-		return nil, lastErr
+		if result.err == nil {
+			result.info.LastSuccess = result.info.LastRefresh
+			if result.info.Status == "active" {
+				m.nodeCache[rawURL] = append([]config.NodeConfig(nil), result.nodes...)
+				m.baseCfg.SetSubscriptionAutoDisabled(rawURL, false)
+			} else {
+				delete(m.nodeCache, rawURL)
+				m.baseCfg.SetSubscriptionAutoDisabled(rawURL, true)
+			}
+		}
+		m.items[rawURL] = result.info
 	}
-	return allNodes, nil
+	m.status.LastFetchDirect = direct
+	m.status.LastFetchProxy = proxy
+	m.status.LastFetchFailed = failed
+	m.logger.Infof("订阅更新结果: 直连成功 %d，经代理成功 %d，失败 %d", direct, proxy, failed)
+	if failed == len(results) {
+		return lastErr
+	}
+	return nil
 }
 
 // carryOverSubscriptionLimits copies the previously known quota and expiry
@@ -1802,32 +1632,30 @@ func (m *Manager) createNewConfig(nodes []config.NodeConfig) *config.Config {
 	if m.boxMgr != nil {
 		currentCfg = m.boxMgr.CurrentConfigSnapshot()
 	}
+	m.mu.RLock()
 	if currentCfg == nil {
-		fallback := *m.baseCfg
-		currentCfg = &fallback
+		currentCfg = m.baseCfg
 	}
 	newCfg := *currentCfg
 	newCfg.Subscriptions = append([]string(nil), m.baseCfg.Subscriptions...)
 	newCfg.DisabledSubscriptions = append([]string(nil), m.baseCfg.DisabledSubscriptions...)
 	newCfg.AutoDisabledSubscriptions = append([]string(nil), m.baseCfg.AutoDisabledSubscriptions...)
+	newCfg.CopyInheritedSubscriptionDisables(m.baseCfg)
 	newCfg.SubscriptionRefresh = m.baseCfg.SubscriptionRefresh
+	m.mu.RUnlock()
 
 	// Mark all subscription nodes with proper source
 	for i := range nodes {
 		nodes[i].Source = config.NodeSourceSubscription
 	}
 
-	// Preserve inline nodes from base config (nodes defined directly in config.yaml)
-	var inlineNodes []config.NodeConfig
+	// Keep manually configured nodes when rebuilding the subscription nodes.
+	mergedNodes := make([]config.NodeConfig, 0, len(currentCfg.Nodes)+len(nodes))
 	for _, node := range currentCfg.Nodes {
 		if node.Source == config.NodeSourceInline {
-			inlineNodes = append(inlineNodes, node)
+			mergedNodes = append(mergedNodes, node)
 		}
 	}
-
-	// Merge inline nodes with subscription nodes: inline nodes first, then subscription nodes
-	mergedNodes := make([]config.NodeConfig, 0, len(inlineNodes)+len(nodes))
-	mergedNodes = append(mergedNodes, inlineNodes...)
 	for _, node := range nodes {
 		if node.Disabled {
 			continue
@@ -1872,12 +1700,4 @@ func (defaultLogger) Warnf(format string, args ...any) {
 
 func (defaultLogger) Errorf(format string, args ...any) {
 	log.Printf("[订阅] 错误: "+format, args...)
-}
-
-func (m *Manager) notifyRefreshObserver() {
-	if m.refreshObserver != nil {
-		if err := m.refreshObserver(); err != nil {
-			m.logger.Warnf("同步共享订阅状态失败: %v", err)
-		}
-	}
 }

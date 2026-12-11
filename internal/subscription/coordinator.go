@@ -1,194 +1,191 @@
 package subscription
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"Proxy2API/internal/config"
+	"Proxy2API/internal/monitor"
 )
 
-// FetchCoordinator shares remote subscription fetches between project
-// runtimes.  Each project still owns its cache, status and reload lifecycle,
-// but concurrent or recently completed requests for the same URL reuse the
-// one remote response.
+// FetchCoordinator holds completed catalog updates and delivers them to projects.
+// A project that starts later can catch up from the same results.
 type FetchCoordinator struct {
-	mu             sync.Mutex
-	entries        map[string]coordinatedFetch
-	inflight       map[string]*coordinatedFetchCall
-	subscribers    map[string]fetchSubscriber
-	nextSubscriber uint64
+	mu               sync.Mutex
+	entries          map[string]sharedFetchResult
+	subscribers      map[string]func([]string) error
+	catalog          *Manager
+	projectSuccesses map[string]time.Time // Successes awaiting a catalog schedule update.
 }
 
-type coordinatedFetch struct {
-	at     time.Time
-	result subscriptionFetchResult
+type sharedFetchResult struct {
+	info         monitor.SubscriptionInfo
+	nodes        []config.NodeConfig
+	autoDisabled bool
 }
 
-type coordinatedFetchCall struct {
-	done   chan struct{}
-	result subscriptionFetchResult
-	owners map[string]struct{}
-}
-
-type fetchSubscriber struct {
-	token    uint64
-	callback func(string)
-}
-
-// Get returns a completed shared response without starting a remote request.
-func (c *FetchCoordinator) Get(rawURL string) (subscriptionFetchResult, bool) {
-	if c == nil {
-		return subscriptionFetchResult{}, false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.entries[rawURL]
-	if !ok {
-		return subscriptionFetchResult{}, false
-	}
-	return cloneSubscriptionFetchResult(entry.result), true
-}
-
-// NewFetchCoordinator creates a coordinator shared by all project runtimes in
-// one process.
 func NewFetchCoordinator() *FetchCoordinator {
 	return &FetchCoordinator{
-		entries:     make(map[string]coordinatedFetch),
-		inflight:    make(map[string]*coordinatedFetchCall),
-		subscribers: make(map[string]fetchSubscriber),
+		entries:     make(map[string]sharedFetchResult),
+		subscribers: make(map[string]func([]string) error),
 	}
 }
 
-// Subscribe registers a project runtime to receive a URL notification after a
-// different project obtains a fresh remote response. Callbacks run
-// asynchronously and never while the coordinator lock is held.
-func (c *FetchCoordinator) Subscribe(owner string, callback func(rawURL string)) func() {
-	if c == nil || owner == "" || callback == nil {
-		return func() {}
-	}
+func (c *FetchCoordinator) registerCatalog(m *Manager) func() {
 	c.mu.Lock()
-	c.nextSubscriber++
-	token := c.nextSubscriber
-	c.subscribers[owner] = fetchSubscriber{token: token, callback: callback}
+	c.catalog = m
 	c.mu.Unlock()
 	return func() {
 		c.mu.Lock()
-		if current, ok := c.subscribers[owner]; ok && current.token == token {
-			delete(c.subscribers, owner)
+		if c.catalog == m {
+			c.catalog = nil
 		}
 		c.mu.Unlock()
 	}
 }
 
-// Fetch executes fetch when the URL is not fresh in the shared cache. A forced
-// request still joins an already-running request, preventing duplicate remote
-// calls when two projects refresh at the same time.
-func (c *FetchCoordinator) Fetch(ctx context.Context, owner, rawURL string, maxAge time.Duration, force bool, fetch func(context.Context) subscriptionFetchResult) subscriptionFetchResult {
-	if c == nil {
-		if fetch == nil {
-			return subscriptionFetchResult{url: rawURL, err: errors.New("未配置订阅获取函数")}
-		}
-		return fetch(ctx)
-	}
-	if fetch == nil {
-		return subscriptionFetchResult{url: rawURL, err: errors.New("未配置订阅获取函数")}
-	}
-
+// Projects publish only completion times. Their fetched data stays local.
+func (c *FetchCoordinator) recordProjectSuccesses(completed map[string]time.Time) *Manager {
 	c.mu.Lock()
-	now := time.Now()
-	for key, cached := range c.entries {
-		if now.Sub(cached.at) > 24*time.Hour {
-			delete(c.entries, key)
+	defer c.mu.Unlock()
+	if c.projectSuccesses == nil {
+		c.projectSuccesses = make(map[string]time.Time, len(completed))
+	}
+	for rawURL, at := range completed {
+		if at.After(c.projectSuccesses[rawURL]) {
+			c.projectSuccesses[rawURL] = at
 		}
 	}
-	if call, ok := c.inflight[rawURL]; ok {
-		if owner != "" {
-			call.owners[owner] = struct{}{}
-		}
+	return c.catalog
+}
+
+func (c *FetchCoordinator) takeProjectSuccesses() map[string]time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	completed := c.projectSuccesses
+	c.projectSuccesses = nil
+	return completed
+}
+
+func (c *FetchCoordinator) subscribe(owner string, apply func([]string) error) func() {
+	c.mu.Lock()
+	c.subscribers[owner] = apply
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		delete(c.subscribers, owner)
 		c.mu.Unlock()
-		select {
-		case <-call.done:
-			return cloneSubscriptionFetchResult(call.result)
-		case <-ctx.Done():
-			c.mu.Lock()
-			if c.inflight[rawURL] == call {
-				delete(call.owners, owner)
-			}
-			c.mu.Unlock()
-			return subscriptionFetchResult{url: rawURL, err: fmt.Errorf("等待共享订阅获取结果已取消: %w", ctx.Err())}
-		}
 	}
-	if !force && maxAge > 0 {
-		if cached, ok := c.entries[rawURL]; ok && now.Sub(cached.at) < maxAge && cached.result.err == nil {
-			result := cloneSubscriptionFetchResult(cached.result)
-			c.mu.Unlock()
-			return result
-		}
-	}
-	call := &coordinatedFetchCall{
-		done:   make(chan struct{}),
-		owners: make(map[string]struct{}, 1),
-	}
-	if owner != "" {
-		call.owners[owner] = struct{}{}
-	}
-	c.inflight[rawURL] = call
-	c.mu.Unlock()
+}
 
-	result := fetch(ctx)
-	result.info.LastRefresh = time.Now()
+func (c *FetchCoordinator) results(urls []string) []sharedFetchResult {
 	c.mu.Lock()
-	call.result = cloneSubscriptionFetchResult(result)
-	callbacks := make([]func(string), 0, len(c.subscribers))
-	if result.err == nil {
-		c.entries[rawURL] = coordinatedFetch{at: result.info.LastRefresh, result: cloneSubscriptionFetchResult(result)}
-		for subscriberOwner, subscriber := range c.subscribers {
-			if _, participated := call.owners[subscriberOwner]; !participated {
-				callbacks = append(callbacks, subscriber.callback)
-			}
+	defer c.mu.Unlock()
+	results := make([]sharedFetchResult, 0, len(urls))
+	for _, rawURL := range urls {
+		if result, ok := c.entries[rawURL]; ok {
+			results = append(results, result)
 		}
 	}
-	delete(c.inflight, rawURL)
-	close(call.done)
-	c.mu.Unlock()
-	for _, callback := range callbacks {
-		go callback(rawURL)
-	}
-	return result
+	return results
 }
 
-func cloneSubscriptionFetchResult(result subscriptionFetchResult) subscriptionFetchResult {
-	result.nodes = append([]config.NodeConfig(nil), result.nodes...)
-	return result
-}
-
-// restore seeds persisted catalog results before projects start, including
-// projects that were stopped when the last remote update completed.
-func (c *FetchCoordinator) restore(result subscriptionFetchResult) {
-	if c == nil || result.info.LastRefresh.IsZero() {
-		return
+func (c *FetchCoordinator) retain(urls []string) {
+	configured := make(map[string]bool, len(urls))
+	for _, rawURL := range urls {
+		configured[rawURL] = true
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if current, ok := c.entries[result.url]; ok && !current.result.info.LastRefresh.Before(result.info.LastRefresh) {
-		return
+	for rawURL := range c.entries {
+		if !configured[rawURL] {
+			delete(c.entries, rawURL)
+		}
 	}
-	c.entries[result.url] = coordinatedFetch{at: result.info.LastRefresh, result: cloneSubscriptionFetchResult(result)}
 }
 
-func (m *Manager) RestoreSharedFetches() {
-	if m.fetchCoordinator == nil {
-		return
+func (c *FetchCoordinator) update(results []sharedFetchResult, notify bool) error {
+	if len(results) == 0 {
+		return nil
 	}
+	c.mu.Lock()
+	urls := make([]string, 0, len(results))
+	for _, result := range results {
+		c.entries[result.info.URL] = result
+		urls = append(urls, result.info.URL)
+	}
+	if !notify {
+		c.mu.Unlock()
+		return nil
+	}
+	subscribers := make(map[string]func([]string) error, len(c.subscribers))
+	for owner, apply := range c.subscribers {
+		subscribers[owner] = apply
+	}
+	c.mu.Unlock()
+
+	// Each project applies a batch once. Keep callbacks outside the lock so
+	// starting or stopping a project can proceed during a catalog update.
+	var wg sync.WaitGroup
+	applyErrors := make(chan error, len(subscribers))
+	for owner, apply := range subscribers {
+		wg.Go(func() {
+			if err := apply(urls); err != nil {
+				applyErrors <- fmt.Errorf("项目 %s 同步订阅失败: %w", owner, err)
+			}
+		})
+	}
+	wg.Wait()
+	close(applyErrors)
+	var errs []error
+	for err := range applyErrors {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) sharedFetchResults(urls []string) []sharedFetchResult {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for rawURL, info := range m.items {
-		if info.Status != "active" && info.Status != "expired" && info.Status != "quota_exhausted" {
+	results := make([]sharedFetchResult, 0, len(urls))
+	for _, rawURL := range urls {
+		info := m.items[rawURL]
+		if info.LastRefresh.IsZero() {
 			continue
 		}
-		m.fetchCoordinator.restore(subscriptionFetchResult{url: rawURL, info: info, nodes: m.nodeCache[rawURL], channel: info.FetchChannel})
+		nodes := m.nodeCache[rawURL]
+		// A manual pause masks the provider's status in the catalog. Projects
+		// still need the fetch outcome and the cached nodes for that URL.
+		if info.Status == "disabled" {
+			switch {
+			case info.LastError != "":
+				info.Status = "error"
+			case len(nodes) > 0:
+				info.Status = "active"
+			}
+		}
+		projectNodes := append([]config.NodeConfig(nil), nodes...)
+		for i := range projectNodes {
+			projectNodes[i].SubscriptionURL = rawURL
+			projectNodes[i].Port = 0
+			projectNodes[i].Username = ""
+			projectNodes[i].Password = ""
+		}
+		results = append(results, sharedFetchResult{
+			info:         info,
+			nodes:        projectNodes,
+			autoDisabled: m.baseCfg.SubscriptionAutoDisabled(rawURL),
+		})
+	}
+	return results
+}
+
+// RestoreSharedFetches makes the persisted catalog available before projects start.
+func (m *Manager) RestoreSharedFetches() {
+	if m.fetchCoordinator != nil {
+		m.fetchCoordinator.retain(m.baseCfg.Subscriptions)
+		_ = m.fetchCoordinator.update(m.sharedFetchResults(m.baseCfg.Subscriptions), false)
 	}
 }
