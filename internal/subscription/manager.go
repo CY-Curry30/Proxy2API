@@ -613,26 +613,10 @@ func detectSubscriptionRename(items map[string]monitor.SubscriptionInfo, urls []
 	return removed, added, removed != "" && added != ""
 }
 
-// UpdateConfigAndRefresh updates subscription config and synchronously waits for
-// the first refresh to complete before returning. This ensures the caller (WebUI API)
-// can confirm the update took effect.
-func (m *Manager) UpdateConfigAndRefresh(urls []string, enabled bool, interval time.Duration) error {
-	return m.updateConfigAndRefresh(urls, enabled, interval, nil)
-}
-
-// UpdateConfigAndRefreshSelected updates subscription config but fetches only
-// the specified subscriptions. Cached nodes from every other subscription are
-// retained when the combined node set is rebuilt.
-func (m *Manager) UpdateConfigAndRefreshSelected(urls []string, enabled bool, interval time.Duration, refreshURLs []string) error {
-	if len(refreshURLs) == 0 {
-		return m.UpdateConfigAndRefresh(urls, enabled, interval)
-	}
-	return m.updateConfigAndRefresh(urls, enabled, interval, append([]string(nil), refreshURLs...))
-}
-
-func (m *Manager) updateConfigAndRefresh(urls []string, enabled bool, interval time.Duration, refreshURLs []string) error {
-	_, err := m.manualRefresh(refreshURLs, func() { m.updateConfig(urls, enabled, interval) })
-	return err
+// UpdateConfigAndRefresh applies the URL list and fetches the selection under the same lock.
+// A nil selection refreshes every configured subscription.
+func (m *Manager) UpdateConfigAndRefresh(urls []string, enabled bool, interval time.Duration, refreshURLs []string) (monitor.SubscriptionRefreshResult, error) {
+	return m.manualRefresh(refreshURLs, func() { m.updateConfig(urls, enabled, interval) })
 }
 
 // SetSubscriptionEnabled pauses or restores one subscription using its local
@@ -794,6 +778,21 @@ func (m *Manager) manualRefresh(urls []string, updateConfig func()) (monitor.Sub
 	completed, err := m.refreshSubscriptions(urls, false)
 	m.mu.RLock()
 	result := monitor.SubscriptionRefreshResult{FailedURLs: []string{}, SyncError: m.status.LastSyncError}
+	for rawURL := range completed {
+		result.NodeCount += m.items[rawURL].NodeCount
+	}
+	for _, rawURL := range urls {
+		if _, ok := completed[rawURL]; !ok {
+			result.FailedURLs = append(result.FailedURLs, rawURL)
+			if err == nil && len(urls) == 1 {
+				message := m.items[rawURL].LastError
+				if message == "" {
+					message = "未获取到该订阅的更新结果"
+				}
+				err = errors.New(message)
+			}
+		}
+	}
 	m.mu.RUnlock()
 	var catalog *Manager
 	if !m.scheduledRefresh && m.fetchCoordinator != nil && len(completed) > 0 {
@@ -804,11 +803,6 @@ func (m *Manager) manualRefresh(urls []string, updateConfig func()) (monitor.Sub
 	m.refreshMu.Unlock()
 	if catalog != nil {
 		catalog.applyProjectSchedules()
-	}
-	for _, rawURL := range urls {
-		if _, ok := completed[rawURL]; !ok {
-			result.FailedURLs = append(result.FailedURLs, rawURL)
-		}
 	}
 	return result, err
 }

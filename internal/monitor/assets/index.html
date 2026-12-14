@@ -779,12 +779,20 @@
       .subscription-batch-actions { width: 100%; padding-left: 0; border-left: 0; }
     }
 
-    .toast-container { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; width: min(480px, calc(100vw - 48px)); z-index: 2000; pointer-events: none; }
-    .toast { width: fit-content; max-width: 100%; padding: 12px 16px; border-radius: 6px; background: var(--bg-panel); border-left: 4px solid var(--primary); box-shadow: 0 5px 15px rgba(0,0,0,0.3); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; animation: slideInX 0.3s; transition: opacity 0.3s, transform 0.3s; }
+    .toast-container { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; width: min(480px, calc(100vw - 48px)); z-index: 10000; pointer-events: none; }
+    .toast { width: fit-content; max-width: 100%; padding: 12px 16px; border-radius: 6px; background: var(--bg-panel); color: var(--text-main); border: 1px solid var(--border); border-left: 4px solid var(--primary); box-shadow: 0 5px 15px rgba(0,0,0,0.3); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; animation: slideInX 0.3s; transition: opacity 0.3s, transform 0.3s; }
     .toast.removing { opacity: 0; transform: translateX(24px); }
-    .toast.success { border-color: var(--success); }
-    .toast.error { border-color: var(--error); }
+    .toast.success { border-left-color: var(--success); }
+    .toast.error { border-left-color: var(--error); white-space: pre-line; }
     @keyframes slideInX { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+    #fullscreenLoading { display: none; position: fixed; inset: 0; z-index: 9999; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.55); backdrop-filter: blur(4px); }
+    .loading-panel { max-width: 100%; padding: 26px 32px; text-align: center; color: var(--text-main); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,.3); }
+    .loading-panel svg { display: block; margin: 0 auto 14px; animation: spin 1s linear infinite; }
+    #fullscreenLoadingText { font-size: 16px; font-weight: 650; }
+    #fullscreenLoadingSubtext { margin-top: 6px; font-size: 14px; line-height: 1.5; }
+    #fullscreenLoadingSubtext:empty { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     .node-latency { font-weight: 600; white-space: nowrap; }
     .node-traffic, .subscription-traffic { width: 120px; min-width: 120px; max-width: 120px; }
@@ -998,6 +1006,7 @@
 .source-project-heading, .source-project-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .source-project-heading { justify-content: space-between; margin-bottom: 8px; }
 .source-project-count, .source-hint { font: 12px/1.5 var(--font-ui); color: var(--text-muted); overflow-wrap: anywhere; }
+.subscription-dialog .source-hint { font-size: 13px; color: color-mix(in srgb, var(--text-main) 75%, var(--text-muted)); }
 .source-project-count { font-variant-numeric: tabular-nums; }
 .source-projects .checkbox-grid {
   margin: 0; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start;
@@ -2307,22 +2316,19 @@
 
 
 
-  <div class="toast-container" id="toastContainer"></div>
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <!-- Full-screen Loading Overlay -->
-  <div id="fullscreenLoading" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.5); backdrop-filter:blur(4px); display:none; align-items:center; justify-content:center;">
-    <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:32px 48px; text-align:center; box-shadow:0 8px 32px rgba(0,0,0,0.3);">
-      <div style="margin-bottom:16px;">
-        <svg width="40" height="40" viewBox="0 0 40 40" style="animation:spin 1s linear infinite;">
-          <circle cx="20" cy="20" r="16" fill="none" stroke="var(--border)" stroke-width="3"/>
-          <circle cx="20" cy="20" r="16" fill="none" stroke="var(--primary)" stroke-width="3" stroke-dasharray="80" stroke-dashoffset="60" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <div id="fullscreenLoadingText" style="font-size:15px; font-weight:600; color:var(--text-main);">处理中...</div>
-      <div id="fullscreenLoadingSubtext" style="font-size:12px; color:var(--text-muted); margin-top:6px;"></div>
+  <div id="fullscreenLoading" role="status">
+    <div class="loading-panel">
+      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="var(--border)" stroke-width="3"/>
+        <circle cx="20" cy="20" r="16" fill="none" stroke="var(--primary)" stroke-width="3" stroke-dasharray="80" stroke-dashoffset="60" stroke-linecap="round"/>
+      </svg>
+      <div id="fullscreenLoadingText">处理中...</div>
+      <div id="fullscreenLoadingSubtext"></div>
     </div>
   </div>
-  <style>@keyframes spin { to { transform: rotate(360deg); } }</style>
 
   <script>
     const storedProjectID = localStorage.getItem('proxy2apiProject');
@@ -6090,7 +6096,7 @@
       document.getElementById('subscriptionModalTitle').textContent = isEdit ? '编辑订阅' : '添加订阅';
       document.getElementById('subscriptionSubmitBtn').textContent = isEdit ? '保存修改' : '添加订阅';
       document.getElementById('subscriptionScopeHint').textContent = isEdit ? '订阅地址及定时计划由全局管理。'
-        : '地址将保存在全局订阅目录，并加入下方勾选的项目。';
+        : '订阅地址保存在全局目录，添加后会立即获取节点。';
       document.getElementById('subscriptionURL').value = rawURL;
       document.getElementById('subscriptionOriginalURL').value = rawURL;
       const item = subscriptionsCache.find(item => item.url === rawURL);
@@ -6181,6 +6187,8 @@
 
     async function handleSubscriptionSubmit(event) {
       event.preventDefault();
+      const submitButton = document.getElementById('subscriptionSubmitBtn');
+      if (submitButton.disabled) return;
       const url = document.getElementById('subscriptionURL').value.trim();
       const originalURL = document.getElementById('subscriptionOriginalURL').value;
       let upstreamDraft;
@@ -6191,10 +6199,6 @@
         return;
       }
       if (originalURL && originalURL !== url && currentProjectID && !confirm('修改订阅地址会影响所有项目，确定继续？')) return;
-      showFullscreenLoading(
-        originalURL ? '修改订阅中...' : '添加订阅中...',
-        '正在保存全局订阅和项目关联'
-      );
       // Subscription URLs and the explicitly selected project membership belong
       // to the shared catalog, even when the dialog opens from a project view.
       const previous = subscriptionsCache.find(item => item.url === originalURL);
@@ -6214,6 +6218,11 @@
         payload.projects = selectedSubscriptionProjectIds(originalURL || url);
       }
 
+      submitButton.disabled = true;
+      showFullscreenLoading(
+        originalURL ? '正在修改订阅' : '正在添加订阅',
+        originalURL ? '正在保存全局订阅和项目关联' : '正在保存订阅并首次获取节点'
+      );
       try {
         const sameMembership = !payload.projects || sameProjectSelection(payload.projects, projectIdsUsedBySubscription(originalURL));
         const sameSchedule = previous && Boolean(previous.auto_update) === payload.auto_update && subscriptionUpdateInterval(previous.refresh_interval) === payload.refresh_interval;
@@ -6235,11 +6244,19 @@
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify(payload)
         });
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '保存失败');
+        const result = await response.json();
+        // A failed initial fetch still returns the saved subscription in the task result.
+        const data = result.task?.result?.data || result;
+        const added = !originalURL && Number.isInteger(data.initial_node_count);
+        if (!response.ok || data.error || (result.error && !added)) throw new Error(data.error || result.error || '保存失败');
         closeSourceDialog('subscriptionModalOverlay');
-        if (data.refresh_error) showToast(data.refresh_error, 'error');
-        else if (!originalURL) showToast(autoUpdate ? '订阅已保存，已开启全局自动更新' : '订阅已保存，点击「更新」即可载入节点');
+        if (added) {
+          const message = data.refresh_error
+            ? '订阅已添加，首次获取节点失败，可点击「更新」重试。'
+            : `订阅已添加，已获取 ${data.initial_node_count} 个节点`;
+          const errors = [data.refresh_error, data.shared_reload_error, data.sync_error].filter(Boolean);
+          showToast([message, ...errors].join('\n'), errors.length ? 'error' : 'success');
+        } else if (data.refresh_error) showToast(data.refresh_error, 'error');
         else showToast('订阅已保存');
         // The mutation response already contains the authoritative subscription
         // payload. Apply it immediately so the table reflects a newly added or
@@ -6255,6 +6272,7 @@
       } catch (error) {
         showToast(error.message, 'error');
       } finally {
+        submitButton.disabled = false;
         hideFullscreenLoading();
       }
     }

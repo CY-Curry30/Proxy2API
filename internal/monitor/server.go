@@ -151,8 +151,7 @@ type SubscriptionRefresher interface {
 	Status() SubscriptionStatus
 	Subscriptions() []SubscriptionInfo
 	UpdateConfig(urls []string, enabled bool, interval time.Duration)
-	UpdateConfigAndRefresh(urls []string, enabled bool, interval time.Duration) error
-	UpdateConfigAndRefreshSelected(urls []string, enabled bool, interval time.Duration, refreshURLs []string) error
+	UpdateConfigAndRefresh(urls []string, enabled bool, interval time.Duration, refreshURLs []string) (SubscriptionRefreshResult, error)
 	SetSubscriptionEnabled(rawURL string, enabled bool) error
 	// EnableBlockReason returns a non-empty reason when the subscription must
 	// not be enabled (expired or out of traffic). An empty string means the
@@ -165,6 +164,7 @@ type SubscriptionRefresher interface {
 type SubscriptionRefreshResult struct {
 	FailedURLs []string
 	SyncError  string
+	NodeCount  int // Nodes from successfully refreshed URLs in this request.
 }
 
 // SubscriptionStatus represents subscription refresh status.
@@ -3597,7 +3597,7 @@ type subscriptionMembership struct {
 	exclude []string
 }
 
-func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval time.Duration, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, upstream *UpstreamMutation, scheduleURL string, schedule *config.SubscriptionUpdateConfig, refreshURLs ...string) (resultErr error) {
+func (s *Server) applySubscriptionConfig(urls []string, interval time.Duration, referenceOldURL, referenceNewURL string, membership *subscriptionMembership, upstream *UpstreamMutation, scheduleURL string, schedule *config.SubscriptionUpdateConfig) (resultErr error) {
 	urls = append([]string(nil), urls...)
 	var restoreRouting func() error
 	if upstream != nil {
@@ -3610,7 +3610,6 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 			return err
 		}
 	}
-	committed := false
 	sharedLock := s.sharedSourceLock()
 	sharedLock.Lock()
 	shared := s.sharedSourceConfig()
@@ -3622,7 +3621,7 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 	previousDisabled := append([]string(nil), shared.DisabledSubscriptions...)
 	previousSchedules := config.CloneSubscriptionUpdates(shared.SubscriptionUpdates)
 	defer func() {
-		if resultErr == nil || committed || restoreRouting == nil {
+		if resultErr == nil || restoreRouting == nil {
 			return
 		}
 		sharedLock.Lock()
@@ -3714,54 +3713,28 @@ func (s *Server) applySubscriptionConfig(urls []string, enabled bool, interval t
 		if s.catalogOnly && s.subRefresher != nil {
 			s.subRefresher.UpdateConfig(urls, false, interval)
 		}
-		return s.projects.ReloadSharedSources(context.Background())
+		err := s.projects.ReloadSharedSources(context.Background())
+		if err != nil && restoreRouting == nil {
+			return &subscriptionReloadError{err}
+		}
+		return err
 	}
 
-	effectiveURLs := s.effectiveSubscriptionURLs(urls)
 	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	if s.cfgSrc == nil {
-		s.cfgMu.Unlock()
 		return errors.New("配置管理未启用")
 	}
-	s.cfgSrc.Subscriptions = append([]string(nil), effectiveURLs...)
+	s.cfgSrc.Subscriptions = append([]string(nil), urls...)
 	s.cfgSrc.SubscriptionUpdates = config.CloneSubscriptionUpdates(schedules)
 	if err := s.cfgSrc.SaveSettings(); err != nil {
-		s.cfgMu.Unlock()
 		return fmt.Errorf("保存配置失败: %w", err)
 	}
-	s.cfgMu.Unlock()
-	if s.subRefresher == nil {
-		return errors.New("订阅管理器未启用")
-	}
-	var refreshErr error
-	if len(refreshURLs) > 0 {
-		selectedRefreshURLs := make([]string, 0, len(refreshURLs))
-		effectiveSet := make(map[string]struct{}, len(effectiveURLs))
-		for _, rawURL := range effectiveURLs {
-			effectiveSet[rawURL] = struct{}{}
-		}
-		for _, rawURL := range refreshURLs {
-			if _, included := effectiveSet[rawURL]; included {
-				selectedRefreshURLs = append(selectedRefreshURLs, rawURL)
-			}
-		}
-		if len(selectedRefreshURLs) > 0 {
-			refreshErr = s.subRefresher.UpdateConfigAndRefreshSelected(effectiveURLs, enabled, interval, selectedRefreshURLs)
-		} else {
-			s.subRefresher.UpdateConfig(effectiveURLs, enabled, interval)
-		}
-	} else {
-		refreshErr = s.subRefresher.UpdateConfigAndRefresh(effectiveURLs, enabled, interval)
-	}
-	committed = true
-	if upstream != nil && refreshErr != nil {
-		return &subscriptionRefreshError{refreshErr}
-	}
-	return refreshErr
+	return nil
 }
 
-// The definition and route have committed, but the provider fetch failed.
-type subscriptionRefreshError struct{ error }
+// The definition and project memberships are saved even if a runtime failed to reload.
+type subscriptionReloadError struct{ error }
 
 func projectUsesSubscription(settings ProjectRuntimeSettings, rawURL string) bool {
 	for _, excludedURL := range settings.ExcludedSubscriptions {
@@ -4127,7 +4100,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			}
 			schedule = &current
 		}
-		var refreshURLs []string
+		var addedURL string
 		var referenceOldURL, referenceNewURL string
 		var membership *subscriptionMembership
 
@@ -4166,7 +4139,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}
-			refreshURLs = []string{req.URL}
+			addedURL = req.URL
 		case http.MethodPut:
 			if req.OriginalURL == "" {
 				req.OriginalURL = req.URL
@@ -4360,20 +4333,63 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := s.applySubscriptionConfig(urls, enabled, interval, referenceOldURL, referenceNewURL, membership, req.Upstream, req.URL, schedule, refreshURLs...); err != nil {
-			var refreshOnly *subscriptionRefreshError
-			if s.projects != nil || (req.Upstream != nil && !errors.As(err, &refreshOnly)) {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeJSON(w, map[string]any{"error": err.Error()})
-				return
-			}
-			writeJSON(w, map[string]any{"message": "订阅配置已保存，但刷新失败", "refresh_error": err.Error()})
+		var reloadErr *subscriptionReloadError
+		err := s.applySubscriptionConfig(urls, interval, referenceOldURL, referenceNewURL, membership, req.Upstream, req.URL, schedule)
+		if err != nil && (addedURL == "" || !errors.As(err, &reloadErr)) {
+			w.WriteHeader(http.StatusInternalServerError)
+			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
-		writeJSON(w, s.savedSubscriptionPayload())
+		result, refreshErr := s.refreshAfterSubscriptionSave(urls, enabled, interval, addedURL)
+		if addedURL != "" && s.hasProjectScope() {
+			// The project that received this request was restarted when its definitions changed.
+			if binding, err := s.projects.Project(s.projectID); err == nil {
+				s.cfgSrc, s.mgr, s.subRefresher = binding.Config, binding.Monitor, binding.SubscriptionRefresher
+			}
+		}
+		payload := s.savedSubscriptionPayload()
+		if addedURL != "" {
+			payload["initial_node_count"] = result.NodeCount
+		}
+		if refreshErr != nil {
+			payload["message"] = "订阅配置已保存，但刷新失败"
+			payload["refresh_error"] = refreshErr.Error()
+		}
+		if reloadErr != nil {
+			payload["shared_reload_error"] = reloadErr.Error()
+		}
+		if result.SyncError != "" {
+			payload["sync_error"] = result.SyncError
+		}
+		writeJSON(w, payload)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// In a workspace, only a newly added URL needs a fetch. The catalog publishes it to the projects.
+func (s *Server) refreshAfterSubscriptionSave(urls []string, enabled bool, interval time.Duration, addedURL string) (SubscriptionRefreshResult, error) {
+	var selected []string
+	if addedURL != "" {
+		selected = []string{addedURL}
+	}
+	if s.projects == nil {
+		if s.subRefresher == nil {
+			return SubscriptionRefreshResult{}, errors.New("订阅管理器未启用")
+		}
+		return s.subRefresher.UpdateConfigAndRefresh(urls, enabled, interval, selected)
+	}
+	if addedURL == "" {
+		return SubscriptionRefreshResult{}, nil
+	}
+	catalog, err := s.projects.SharedCatalog()
+	if err != nil {
+		return SubscriptionRefreshResult{}, err
+	}
+	if catalog.SubscriptionRefresher == nil {
+		return SubscriptionRefreshResult{}, errors.New("订阅管理器未启用")
+	}
+	return catalog.SubscriptionRefresher.RefreshSelected(selected)
 }
 
 // A configuration save has its own outcome, independent of the previous fetch.
