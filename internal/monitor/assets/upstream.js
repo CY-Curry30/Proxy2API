@@ -3,26 +3,24 @@ const upstreamEditors = new Map();
 let upstreamDialogContext = null;
 let upstreamDialogToken = 0;
 
-function upstreamEditorMarkup(id, kind, newNode) {
-  const subscription = kind === 'subscription';
+function upstreamEditorMarkup(id, allowInheritance) {
   return `<section class="upstream-editor" id="${id}" aria-label="前置代理">
     <div class="upstream-config">
       <header class="upstream-heading">
-        <div>
-          <label for="${id}-enabled">使用前置代理</label>
-          <p class="upstream-hint">${newNode && !projectsCache.length ? '创建项目后即可设置前置代理。' : '为所选项目的节点指定连接时使用的代理。'}</p>
-        </div>
-        <input id="${id}-enabled" class="upstream-switch" type="checkbox" role="switch" aria-controls="${id}-fields" data-up="enabled" ${newNode && !projectsCache.length ? 'disabled' : ''}/>
+        <strong data-up="title">前置代理</strong>
+        <label data-up="switch-label" for="${id}-enabled" hidden>使用前置代理</label>
+        <input id="${id}-enabled" class="upstream-switch" type="checkbox" role="switch" aria-controls="${id}-targets ${id}-fields" data-up="enabled" hidden/>
+        <button type="button" class="source-link" data-up="modify" aria-expanded="false" aria-controls="${id}-actions" hidden>修改配置</button>
       </header>
       <div data-up="effective" class="upstream-hint" role="status"></div>
-      <div class="form-group" data-up="action-fields" hidden>
-        <label for="${id}-action" data-up="action-label">连接方式</label>
-        <select id="${id}-action" data-up="action">
-          <option value="set">设置前置代理</option>
-          ${subscription || newNode ? '' : '<option value="direct">使用直连</option>'}
-          <option value="inherit">${subscription || newNode ? '无前置代理' : '继承订阅设置'}</option>
-        </select>
-      </div>
+      <fieldset class="upstream-sources" id="${id}-actions" data-up="action-fields" aria-label="前置代理连接方式" hidden>
+        <div>
+          <label><input type="radio" name="${id}-action" value="inherit"/>${allowInheritance ? '跟随订阅' : '关闭代理'}</label>
+          ${allowInheritance ? '<label><input type="radio" name="' + id + '-action" value="direct"/>强制直连</label>' : ''}
+          <label><input type="radio" name="${id}-action" value="set"/>自定义代理</label>
+        </div>
+      </fieldset>
+      <p data-up="hint" class="upstream-hint" role="status"></p>
       <div id="${id}-fields" data-up="proxy-fields" hidden>
         <fieldset class="upstream-sources" data-up="source-fields">
           <legend>前置代理来源</legend>
@@ -49,7 +47,7 @@ function upstreamEditorMarkup(id, kind, newNode) {
             <button type="button" class="btn btn-sm" data-up="retry" hidden>重新加载节点</button>
           </div>
         </div>
-        <div class="form-group">
+        <div class="form-group" data-up="manual">
           <label for="${id}-uri">前置代理 URI</label>
           <textarea id="${id}-uri" data-up="uri" rows="2" spellcheck="false" placeholder="socks5://主机:端口"></textarea>
         </div>
@@ -62,13 +60,13 @@ function upstreamEditorMarkup(id, kind, newNode) {
         </div>
       </div>
     </div>
-    <section class="source-projects" data-up="project-fields" aria-labelledby="${id}-projects-title" ${newNode ? 'hidden' : ''}>
+    <section class="source-projects" id="${id}-targets" data-up="project-fields" aria-labelledby="${id}-projects-title" hidden>
       <div class="source-project-heading project-heading-with-hint">
         <div class="project-heading-meta">
-          <h3 id="${id}-projects-title">前置代理使用项目</h3>
+          <h3 id="${id}-projects-title">适用项目</h3>
           <p class="source-hint" data-up="project-hint"></p>
         </div>
-        <input id="${id}-project-search" class="setting-input source-project-search" type="search" data-up="project-search" placeholder="搜索名称或 ID" aria-label="搜索前置代理使用项目" aria-controls="${id}-projects" autocomplete="off" spellcheck="false"/>
+        <input id="${id}-project-search" class="setting-input source-project-search" type="search" data-up="project-search" placeholder="搜索名称或 ID" aria-label="搜索适用项目" aria-controls="${id}-projects" autocomplete="off" spellcheck="false"/>
       </div>
       <div class="source-project-picker">
         <div class="source-project-list">
@@ -88,41 +86,45 @@ function upstreamEditorMarkup(id, kind, newNode) {
     <p data-up="error" role="alert"></p>
   </section>`;
 }
+// Only proxy edits create a mutation. Changing the parent form's project membership
+// can rebuild the target picker but must never copy a saved route to another project.
 function upstreamFormValue(id) {
-  const el = (key) => upstreamElement(id, key);
-  const action = el('action').value;
-  const selected = Array.from(el('projects').querySelectorAll('input:checked'), (box) => box.value);
-  const source = action === 'set' ? (el('source-node').checked ? 'node' : 'manual') : '';
-  const endpoint = source === 'manual' ? el('uri').value.trim() : source === 'node' ? el('candidate').value : '';
-  return JSON.stringify([action, selected, source, endpoint, action === 'set' && el('insecure').checked]);
+  const {action} = upstreamEditors.get(id);
+  if (action !== 'set') return action;
+  const el = key => upstreamElement(id, key);
+  const fromNode = el('source-node').checked;
+  return JSON.stringify([action, fromNode, fromNode ? el('candidate').value : el('uri').value.trim(), el('insecure').checked]);
 }
 
 function changedUpstreamDraft(id) {
   const state = upstreamEditors.get(id);
   if (state && state.scope !== currentProjectID) throw new Error('项目视图已切换，请重新打开编辑窗口');
-  if (state && (state.kind === 'subscription' || !state.keys.length) && upstreamElement(id, 'action').value === 'inherit' && !state.entries.some(entry => entry.explicit)) return null;
-  if (!state?.ready || state.initial === upstreamFormValue(id) || upstreamElement(id, 'action').value === 'keep') return null;
+  if (!state?.ready || state.action === 'keep' || state.initial === upstreamFormValue(id)) return null;
   return readUpstreamEditor(id);
 }
 
-function showSavedUpstreams(id, entries, mixed) {
+function upstreamRouteLabel(proxy) {
+  if (!proxy?.uri || proxy.disabled) return '直连';
+  return (proxy.name || '手动前置代理') + (proxy.skip_cert_verify ? ' · 跳过证书验证' : '');
+}
+
+function showSavedUpstreams(id, entries) {
+  const {subscriptionNode} = upstreamEditors.get(id);
   const list = upstreamElement(id, 'effective');
-  for (const {project, explicit, inherited} of entries) {
-    const proxy = explicit || inherited;
-    const label = document.createElement('label');
-    const origin = explicit ? (explicit.disabled ? '显式直连' : '已设置') : inherited ? '继承订阅' : '直连';
-    label.textContent = (project.name || project.id) + ' · ' + origin;
-    if (proxy?.uri && !proxy.disabled) {
-      label.textContent += ' · ' + (proxy.name || '手动前置代理') + (proxy.skip_cert_verify ? ' · 跳过证书验证' : '');
-      if (mixed) {
-        const input = document.createElement('input');
-        input.readOnly = true;
-        input.setAttribute('aria-label', label.textContent);
-        input.value = proxy.uri;
-        label.appendChild(input);
-      }
+  list.replaceChildren();
+  for (const {project, action, proxy} of entries) {
+    const row = document.createElement('div');
+    row.className = 'upstream-route';
+    const name = document.createElement('span');
+    name.textContent = project.name || project.id;
+    const route = document.createElement('span');
+    if (action === 'direct') route.textContent = '强制直连';
+    else {
+      const origin = action === 'set' ? '自定义代理 · ' : subscriptionNode ? '跟随订阅 · ' : '';
+      route.textContent = origin + upstreamRouteLabel(proxy);
     }
-    list.appendChild(label);
+    row.append(name, route);
+    list.appendChild(row);
   }
 }
 
@@ -136,21 +138,19 @@ function invalidateUpstreamTest(id) {
   upstreamElement(id, 'test-status').textContent = '';
   upstreamElement(id, 'error').textContent = '';
 }
-function loadUpstreamFields(id, proxy) {
+function loadUpstreamFields(id, proxy = {}) {
   const state = upstreamEditors.get(id);
-  state.manualURI = state.savedURI = proxy.uri || '';
-  state.manualName = proxy.name || '';
-  state.draftInsecure = !!proxy.skip_cert_verify;
-  // An unavailable or changed source node still has a saved endpoint.
-  const candidate = state.candidates.find((item) =>
-    item.id === proxy.source_node_id && item.uri === proxy.uri && !state.excluded.has(item.id));
-  upstreamElement(id, candidate ? 'source-node' : 'source-manual').checked = true;
-  if (candidate) {
-    upstreamElement(id, 'subscription-filter').value = candidate.subscription_id || 'manual';
-    upstreamElement(id, 'name-filter').value = '';
-    filterUpstreamCandidates(id);
-  }
-  upstreamElement(id, 'candidate').value = candidate?.id || '';
+  const el = key => upstreamElement(id, key);
+  // A saved reference that no longer matches a candidate is still a usable manual endpoint.
+  const candidate = state.candidates.find(item => item.id === proxy.source_node_id && item.uri === proxy.uri);
+  state.savedProxy = proxy;
+  el('uri').value = proxy.uri || '';
+  el('insecure').checked = !!proxy.skip_cert_verify;
+  el(candidate || !proxy.uri ? 'source-node' : 'source-manual').checked = true;
+  el('subscription-filter').value = candidate ? candidate.subscription_id || 'manual' : '';
+  el('name-filter').value = '';
+  if (state.candidateState === 'loaded') filterUpstreamCandidates(id);
+  el('candidate').value = candidate?.id || '';
 }
 
 function updateUpstreamProjectSearch(id) {
@@ -170,81 +170,105 @@ function updateUpstreamProjectSearch(id) {
   }
 }
 
-function syncNewNodeUpstreamProjects(id) {
+function upstreamProjectEntry(state, project) {
+  const field = state.kind === 'subscription' ? 'subscriptions' : 'nodes';
+  const saved = state.configs[project.id]?.[field]?.[state.keys[0]];
+  if (saved?.uri && !saved.disabled) return {project, action: 'set', proxy: saved};
+  if (state.subscriptionNode && saved?.disabled) return {project, action: 'direct'};
+  return {project, action: 'inherit', proxy: state.subscriptionNode ? state.inherited[project.id] : undefined};
+}
+
+function refreshUpstreamProjects(id, reset = false) {
   const state = upstreamEditors.get(id);
-  if (!state || state.kind !== 'node' || state.keys.length) return;
-  const available = new Set(selectedNodeProjectIDs());
-  const projects = (projectsCache || []).filter(project => available.has(project.id));
-  const ids = projects.map(project => project.id);
-  if (state.nodeProjectIDs && sameProjectSelection(state.nodeProjectIDs, ids)) return;
+  if (!state?.ready || state.scope !== currentProjectID) return;
+  const eligible = state.projectIDs ? new Set(state.projectIDs()) : null;
+  const projects = projectsCache.filter(p => !eligible || eligible.has(p.id));
+  const ids = projects.map(p => p.id);
+  if (!reset && state.ids && sameProjectSelection(state.ids, ids)) return;
+
   const grid = upstreamElement(id, 'projects');
   const checked = new Set(Array.from(grid.querySelectorAll('input:checked'), box => box.value));
-  const previous = new Set(state.nodeProjectIDs || []);
+  const dirty = !reset && state.initial !== undefined && state.initial !== upstreamFormValue(id);
+  const entries = projects.map(project => upstreamProjectEntry(state, project));
+  state.ids = ids;
+  if (!dirty) {
+    state.initial = undefined;
+    // An unconfigured project also counts, even when all configured routes are identical.
+    const modes = new Set(entries.map(({action, proxy}) => JSON.stringify([action, proxy])));
+    state.mixed = !state.batch && modes.size > 1;
+    state.expanded = false;
+    state.action = state.batch ? 'set' : state.mixed ? 'keep' : entries[0]?.action || 'inherit';
+    state.initialAction = state.action;
+    loadUpstreamFields(id, !state.batch && state.action === 'set' ? entries[0].proxy : undefined);
+    upstreamElement(id, 'project-search').value = '';
+  }
+  showSavedUpstreams(id, state.mixed ? entries : []);
   grid.innerHTML = projects.map(project => {
-    const current = project.id === state.scope;
-    return sourceProjectOption(project, current || checked.has(project.id) || !previous.has(project.id),
-      project.status === 'running' ? '' : '（已停止）', current && state.lockCurrentProject);
+    const locked = project.id === state.scope || ids.length === 1;
+    const selected = locked || (dirty ? checked.has(project.id)
+      : !state.scope && !state.mixed && !state.batch);
+    return sourceProjectOption(project, selected, project.status === 'running' ? '' : '（已停止）', locked);
   }).join('');
-  state.nodeProjectIDs = ids;
-  upstreamElement(id, 'project-hint').textContent = projects.length
-    ? '仅列出项目可用范围内的项目。' : '请先在项目可用范围中选择项目。';
+  if (ids.length <= 1) upstreamElement(id, 'project-search').value = '';
   invalidateUpstreamTest(id);
+  syncUpstreamEditor(id);
+  if (!dirty) state.initial = upstreamFormValue(id);
+}
+
+function upstreamHint(id, state) {
+  if (!state.ids.length) {
+    if (!projectsCache.length) return '创建项目后即可设置前置代理。';
+    return state.kind === 'subscription' ? '请先选择使用此订阅的项目。' : '请先选择节点的可用项目。';
+  }
+  if (state.action === 'keep') return state.expanded ? '选择连接方式和适用项目，未修改的项目保留原配置。' : '';
+  if (state.action === 'direct') return '忽略订阅的前置代理，始终直连。';
+  if (state.action === 'set') return '';
+  if (state.batch) return '清除节点的独立配置，订阅节点跟随订阅，其他节点直连。';
+  if (!state.subscriptionNode) return state.ids.length === 1 && state.initialAction === 'set'
+    ? '保存后将清除该项目的前置代理。' : '';
+  const selected = upstreamElement(id, 'projects').querySelectorAll('input:checked');
+  if (!selected.length) return '使用各项目的订阅设置，订阅未配置时直连。';
+  const routes = new Set(Array.from(selected, box => upstreamRouteLabel(state.inherited[box.value])));
+  if (routes.size > 1) return '所选项目将分别使用各自的订阅设置。';
+  const [route] = routes;
+  return route === '直连' ? '订阅未设置前置代理，当前直连。' : '跟随订阅 · ' + route;
 }
 
 function syncUpstreamEditor(id) {
   const state = upstreamEditors.get(id);
-  syncNewNodeUpstreamProjects(id);
-  updateUpstreamProjectSearch(id);
-  const el = (key) => upstreamElement(id, key);
-  const action = el('action').value;
-  const editing = action === 'set';
-  // In global view a selection can span projects with different subscription routes.
-  // Only put a single inherited URI in the main field when its value is unambiguous.
-  let preview;
-  if (action === 'inherit' || action === 'keep') {
-    const selected = new Set(Array.from(el('projects').querySelectorAll('input:checked'), (box) => box.value));
-    const routes = state.entries
-      .filter(({project}) => state.scope ? project.id === state.scope : selected.has(project.id))
-      .map(({explicit, inherited}) => action === 'keep' ? explicit || inherited : inherited);
-    const first = routes[0];
-    if (first?.uri && !first.disabled && routes.every((route) =>
-      route?.uri === first.uri && !route.disabled && !!route.skip_cert_verify === !!first.skip_cert_verify)) {
-      preview = first;
-    }
-  }
-  if (preview && (action === 'keep' || !state.manualURI)) loadUpstreamFields(id, preview);
-  const fromNode = el('source-node').checked;
-  const editNode = state.kind === 'node' && state.keys.length > 0;
-  const multiple = state.mixed || state.keys.length > 1;
+  if (!state.ready) return;
+  const el = key => upstreamElement(id, key);
+  const editing = state.action === 'set';
+  const useSwitch = !state.subscriptionNode && !state.batch && !state.mixed;
+  el('title').hidden = useSwitch;
+  el('switch-label').hidden = el('enabled').hidden = !useSwitch;
   el('enabled').checked = editing;
-  el('enabled').hidden = !!multiple;
-  el('action-fields').hidden = !multiple && (!editNode || editing);
-  el('action-label').textContent = multiple ? '连接方式' : '关闭后连接方式';
-  el('action').querySelector('[value="set"]').hidden = !multiple && !editing;
-  if (action === 'inherit' || action === 'direct') state.inactiveAction = action;
-  if (state.kind === 'subscription') {
-    el('project-fields').hidden = !editing && !state.entries.some(entry => entry.explicit);
-  } else if (!state.keys.length) {
-    el('project-fields').hidden = !editing;
-  }
-  el('proxy-fields').hidden = !editing && !preview;
-  el('source-fields').hidden = !editing;
-  el('node').hidden = !editing || !fromNode;
-  el('test-fields').hidden = !editing;
-  const uri = el('uri');
-  uri.readOnly = !editing || fromNode;
-  if (!editing) {
-    uri.value = preview?.uri || '';
-  } else if (fromNode) {
-    const candidate = state.candidates.find((item) => item.id === el('candidate').value);
-    uri.value = candidate?.uri || '';
-  } else if (uri.value !== state.manualURI) {
-    uri.value = state.manualURI;
-  }
-  el('insecure').disabled = !editing;
-  el('insecure').checked = editing ? state.draftInsecure : !!preview?.skip_cert_verify;
+  el('enabled').disabled = !state.ids.length && !editing;
+  el('modify').hidden = !state.mixed;
+  el('modify').textContent = state.expanded ? '取消修改' : '修改配置';
+  el('modify').setAttribute('aria-expanded', String(state.expanded));
+  el('action-fields').hidden = useSwitch || (state.mixed && !state.expanded);
+  for (const radio of el('action-fields').querySelectorAll('input')) radio.checked = radio.value === state.action;
+  el('hint').textContent = upstreamHint(id, state);
+
+  const fromNode = el('source-node').checked;
+  el('proxy-fields').hidden = !editing;
+  el('node').hidden = !fromNode;
+  el('manual').hidden = fromNode;
+  syncUpstreamTargets(id);
   if (editing && fromNode && state.candidateState === 'idle') loadUpstreamCandidates(id);
 }
+
+function syncUpstreamTargets(id) {
+  const state = upstreamEditors.get(id);
+  const changed = state.initial !== undefined && state.initial !== upstreamFormValue(id);
+  const show = state.batch || state.expanded || state.action === 'set' || changed;
+  upstreamElement(id, 'project-fields').hidden = !state.ids.length || !show;
+  upstreamElement(id, 'project-hint').textContent = state.action === 'inherit' && !state.subscriptionNode && !state.batch
+    ? '仅清除勾选项目的前置代理。' : '修改仅应用到勾选的项目。';
+  updateUpstreamProjectSearch(id);
+}
+
 function filterUpstreamCandidates(id) {
   const state = upstreamEditors.get(id);
   const el = (key) => upstreamElement(id, key);
@@ -304,29 +328,24 @@ async function loadUpstreamCandidates(id) {
   filterUpstreamCandidates(id);
   syncUpstreamEditor(id);
 }
-async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 'node', keys = [], inherited = {} } = {}) {
-  const creating = !keys.length;
-  const newNode = creating && kind === 'node';
-  const creatingSubscription = creating && kind === 'subscription';
-  host.innerHTML = upstreamEditorMarkup(id, kind, newNode);
+async function mountUpstreamEditor(host, id, {
+  scope = currentProjectID, kind = 'node', keys = [], inherited = {}, subscriptionNode = false, projectIDs,
+} = {}) {
+  const batch = keys.length > 1;
+  host.innerHTML = upstreamEditorMarkup(id, subscriptionNode || batch);
   const state = {
-    scope,
-    lockCurrentProject: !!scope,
-    kind,
-    keys,
+    scope, kind, keys, inherited, subscriptionNode, projectIDs, batch,
     candidates: [],
     candidateState: 'idle',
     sourceNames: new Map(),
-    entries: [],
-    manualURI: '',
-    draftInsecure: false,
+    configs: {},
     excluded: new Set(kind === 'node' ? keys : []),
     revision: 0,
     ready: false,
   };
   upstreamEditors.set(id, state);
   const editor = document.getElementById(id);
-  editor.inert = !creating;
+  editor.inert = true;
   const projectSearch = upstreamElement(id, 'project-search');
   enhanceProjectSearch(projectSearch);
   projectSearch.addEventListener('input', () => updateUpstreamProjectSearch(id));
@@ -337,21 +356,21 @@ async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 
       syncUpstreamEditor(id);
     });
   }
+  upstreamElement(id, 'modify').addEventListener('click', () => {
+    if (state.expanded) return refreshUpstreamProjects(id, true);
+    state.expanded = true;
+    invalidateUpstreamTest(id);
+    syncUpstreamEditor(id);
+  });
   editor.addEventListener('input', (event) => {
     if (event.target === projectSearch) return;
-    if (event.target === upstreamElement(id, 'uri') && !event.target.readOnly) state.manualURI = event.target.value;
-    if (event.target === upstreamElement(id, 'insecure')) state.draftInsecure = event.target.checked;
+    if (event.target === upstreamElement(id, 'uri')) syncUpstreamTargets(id);
     invalidateUpstreamTest(id);
   });
   editor.addEventListener('change', (event) => {
     if (event.target === projectSearch) return;
-    if (event.target === upstreamElement(id, 'enabled')) {
-      upstreamElement(id, 'action').value = event.target.checked ? 'set' : state.inactiveAction || 'inherit';
-      if (creatingSubscription && event.target.checked && !upstreamElement(id, 'projects').querySelector('input:checked:not(:disabled)')) {
-        const selected = new Set(selectedSubscriptionProjectIds(''));
-        for (const box of upstreamElement(id, 'projects').querySelectorAll('input')) box.checked = box.disabled || selected.has(box.value);
-      }
-    }
+    if (event.target === upstreamElement(id, 'enabled')) state.action = event.target.checked ? 'set' : 'inherit';
+    if (event.target.name === id + '-action') state.action = event.target.value;
     if (event.target === upstreamElement(id, 'subscription-filter')) filterUpstreamCandidates(id);
     invalidateUpstreamTest(id);
     syncUpstreamEditor(id);
@@ -362,86 +381,42 @@ async function mountUpstreamEditor(host, id, { scope = currentProjectID, kind = 
   });
   upstreamElement(id, 'retry').addEventListener('click', () => loadUpstreamCandidates(id));
   upstreamElement(id, 'test').addEventListener('click', () => testUpstreamEditor(id));
-  upstreamElement(id, 'projects').innerHTML = (newNode ? [] : projectsCache || [])
-    .map(project => sourceProjectOption(project, project.id === scope,
-      project.status === 'running' ? '' : '（已停止）', project.id === scope && state.lockCurrentProject))
-    .join('');
-  const projectHint = upstreamElement(id, 'project-hint');
-  const projectGrid = upstreamElement(id, 'projects');
-  if (!projectGrid.childElementCount) {
-    projectHint.textContent = '请先在项目管理中创建项目，再设置前置代理。';
-  } else {
-    projectHint.textContent = creatingSubscription ? '勾选的项目会使用此订阅及其前置代理。' : '修改仅应用到勾选的项目。';
-  }
-  upstreamElement(id, 'action').value = keys.length > 1 ? 'set' : 'inherit';
-  syncUpstreamEditor(id);
-  if (creating) {
-    state.ready = true;
-    state.initial = upstreamFormValue(id);
-    return;
-  }
-  upstreamElement(id, 'effective').textContent = '正在读取前置配置…';
   try {
-    const [, configResponse] = await Promise.all([
-      loadUpstreamCandidates(id),
-      nativeFetch('/api/upstreams?scope=global'),
-    ]);
-    const configData = await configResponse.json();
-    if (upstreamEditors.get(id) !== state || !editor.isConnected) return;
-    if (!configResponse.ok) throw new Error(configData.error || '加载前置配置失败');
-    upstreamElement(id, 'effective').replaceChildren();
-    state.configs = configData.projects || {};
-    filterUpstreamCandidates(id);
-    const field = kind === 'subscription' ? 'subscriptions' : 'nodes';
-    const action = upstreamElement(id, 'action');
-    const entries = (projectsCache || []).filter((p) => !scope || p.id === scope).map((project) => ({
-      project, explicit: state.configs[project.id]?.[field]?.[keys[0]], inherited: inherited[project.id],
-    }));
-    state.entries = entries;
-    const configured = entries.filter((entry) => entry.explicit || entry.inherited);
-    let value;
     if (keys.length === 1) {
-      const modes = new Set(configured.map((entry) => JSON.stringify([!!entry.explicit, entry.explicit || entry.inherited])));
-      showSavedUpstreams(id, entries, modes.size > 1);
-      if (modes.size > 1) {
-        state.mixed = true;
-        action.add(new Option('保留各项目当前配置', 'keep'), 0);
-        action.value = 'keep';
-      } else if (configured.length) {
-        value = configured[0].explicit;
-        action.value = !value || (value.disabled && kind === 'subscription') ? 'inherit' : value.disabled ? 'direct' : 'set';
-        if (!scope) {
-          const selected = new Set(configured.map((entry) => entry.project.id));
-          for (const box of upstreamElement(id, 'projects').querySelectorAll('input')) box.checked = selected.has(box.value);
-        }
-        // An inherited endpoint can seed an explicit override without creating one on save.
-        value = value || configured[0].inherited;
+      upstreamElement(id, 'effective').textContent = '正在读取前置配置…';
+      const response = await nativeFetch('/api/upstreams?scope=global');
+      const data = await response.json();
+      if (upstreamEditors.get(id) !== state || !editor.isConnected) return;
+      if (!response.ok) throw new Error(data.error || '加载前置配置失败');
+      state.configs = data.projects || {};
+      // Only saved node references require the candidate list before initial rendering.
+      if (projectsCache.some(project => {
+        const entry = upstreamProjectEntry(state, project);
+        return entry.action === 'set' && entry.proxy.source_node_id;
+      })) {
+        await loadUpstreamCandidates(id);
+        if (upstreamEditors.get(id) !== state || !editor.isConnected) return;
       }
     }
-    if (value) {
-      loadUpstreamFields(id, value);
-      upstreamElement(id, 'test-status').textContent = '已保存配置，本次尚未测试';
-    }
-    syncUpstreamEditor(id);
     state.ready = true;
+    refreshUpstreamProjects(id);
     editor.inert = false;
-    state.initial = upstreamFormValue(id);
   } catch (error) {
     if (upstreamEditors.get(id) === state && editor.isConnected) {
+      state.ready = false;
       upstreamElement(id, 'effective').textContent = '';
-      upstreamElement(id, 'test-status').textContent = '加载失败';
       upstreamElement(id, 'error').textContent = error.message;
     }
   }
 }
+
 function readUpstreamEditor(id) {
   const state = upstreamEditors.get(id);
   if (!state?.ready) throw new Error('前置代理配置尚未加载完成');
   if (state.scope !== currentProjectID) throw new Error('项目视图已切换，请重新打开前置代理设置');
-  const action = upstreamElement(id, 'action').value;
-  syncNewNodeUpstreamProjects(id);
+  const action = state.action;
+  if (action === 'keep') throw new Error('请选择连接方式');
   const project_ids = Array.from(upstreamElement(id, 'projects').querySelectorAll('input:checked'), c => c.value);
-  if (state.lockCurrentProject && !project_ids.includes(state.scope)) project_ids.push(state.scope);
   if (!project_ids.length) throw new Error('请至少选择一个前置代理适用项目');
   let proxy = {};
   if (action === 'set') {
@@ -452,7 +427,7 @@ function readUpstreamEditor(id) {
     } else {
       const uri = upstreamElement(id, 'uri').value.trim();
       if (!uri) throw new Error('请输入前置代理 URI');
-      proxy = { uri, name: uri === state.savedURI && state.manualName ? state.manualName : '手动前置代理' };
+      proxy = { uri, name: uri === state.savedProxy.uri && state.savedProxy.name ? state.savedProxy.name : '手动前置代理' };
     }
     proxy.skip_cert_verify = upstreamElement(id, 'insecure').checked;
   }
@@ -482,7 +457,7 @@ async function testUpstreamEditor(id) {
         payload.subscription_url = url;
       }
     }
-    const endpoint = state.lockCurrentProject
+    const endpoint = state.scope
       ? '/api/projects/' + encodeURIComponent(state.scope) + '/upstreams/test'
       : '/api/upstreams/test?scope=global';
     const response = await nativeFetch(endpoint, {

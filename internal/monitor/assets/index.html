@@ -907,8 +907,8 @@
   color: var(--text-main); font-size: 13px; font-weight: 600;
 }
 .upstream-heading label { cursor: pointer; }
+.upstream-heading [data-up=modify] { margin-left: auto; }
 .upstream-hint, .upstream-editor [data-up=test-status] { color: var(--text-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-.upstream-heading p { margin-top: 3px; }
 :is(.upstream-switch, .form-switch) {
   appearance: none; width: 38px; height: 22px; flex: 0 0 38px;
   border: 1px solid var(--text-muted); border-radius: 12px; background: var(--bg-hover); cursor: pointer;
@@ -920,7 +920,7 @@
 :is(.upstream-switch, .form-switch):checked { background: var(--primary); border-color: var(--primary); }
 :is(.upstream-switch, .form-switch):checked::after { transform: translateX(16px); background: white; }
 .upstream-editor :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.upstream-editor :is(select, textarea, input[type=search], input[readonly]) {
+.upstream-editor :is(select, textarea, input[data-up=name-filter], input[readonly]) {
   box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px;
   color: var(--text-main); background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
   font: inherit; font-size: 13px;
@@ -942,12 +942,18 @@
 .upstream-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .upstream-options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .upstream-editor input { accent-color: var(--primary); }
-.upstream-editor [data-up=effective] label { display: block; }
-.upstream-editor [data-up=effective] label + label { margin-top: 6px; }
+.upstream-editor [data-up=effective] { max-height: 176px; overflow: auto; }
+.upstream-route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; padding: 6px 0; }
+.upstream-route + .upstream-route { border-top: 1px solid var(--border); }
+.upstream-route span:first-child { color: var(--text-main); }
+.upstream-route span:last-child { text-align: right; }
+.upstream-editor [data-up=action-fields] > div { display: flex; }
+.upstream-editor [data-up=action-fields] label { flex: 1; text-align: center; padding-inline: 4px; font-size: 13px; }
 .upstream-editor [data-up=retry] { justify-self: start; align-self: start; }
 .upstream-editor [data-up=error] { color: var(--error); font-size: 12px; }
 @media (max-width: 560px) {
   .upstream-config { padding: 12px; }
+  .upstream-sources label { padding-inline: 6px; font-size: 12px; }
   .upstream-filters { grid-template-columns: 1fr; gap: 8px; }
 }
 
@@ -1996,8 +2002,7 @@
                 <input type="text" id="subscriptionUpdateInterval" class="setting-input" value="24h" placeholder="24h" aria-describedby="subscriptionUpdateIntervalHint" required disabled />
               </div>
             </div>
-            <p class="source-hint" id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。在全局或项目中手动更新成功后，该订阅从成功时间重新计时。</p>
-            <p class="source-hint">全局更新完成后，订阅状态和节点会同步到使用该订阅的项目。</p>
+            <p class="source-hint"><span id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。在全局或项目中手动更新成功后，该订阅从成功时间重新计时。</span>全局更新完成后，订阅状态和节点会同步到使用该订阅的项目。</p>
           </div>
           <input type="hidden" id="subscriptionOriginalURL" />
           <section class="source-projects" id="subscriptionProjectSection" aria-labelledby="subscriptionProjectsTitle" hidden>
@@ -6135,13 +6140,15 @@
       document.getElementById('subscriptionAutoUpdate').checked = Boolean(item?.auto_update);
       document.getElementById('subscriptionUpdateInterval').value = subscriptionUpdateInterval(item?.refresh_interval);
       toggleSubscriptionUpdateInterval();
-      mountUpstreamEditor(document.getElementById('subscriptionUpstreamHost'), 'subscriptionUpstreamEditor', {kind:'subscription', keys:rawURL ? [rawURL] : []});
 
       const section = document.getElementById('subscriptionProjectSection');
       // 所有视图都允许选择其他项目；指定项目视图始终保留当前项目。
       section.hidden = false;
       document.getElementById('subscriptionProjectSearch').value = '';
       populateSubscriptionProjectCheckboxes(rawURL);
+      mountUpstreamEditor(document.getElementById('subscriptionUpstreamHost'), 'subscriptionUpstreamEditor', {
+        kind: 'subscription', keys: rawURL ? [rawURL] : [], projectIDs: () => selectedSubscriptionProjectIds(rawURL),
+      });
 
       openSourceDialog('subscriptionModalOverlay', 'subscriptionURL');
     }
@@ -6208,6 +6215,7 @@
 
     function updateSubscriptionProjectSummary() {
       const total = updateSourceProjectCount('subscription');
+      refreshUpstreamProjects('subscriptionUpstreamEditor');
       document.getElementById('subscriptionProjectHint').textContent = total ? '仅列出已启动的项目。' : projectPickerEmptyHint();
     }
 
@@ -6759,8 +6767,7 @@
       const total = updateSourceProjectCount('node');
       document.getElementById('nodeProjectHint').textContent = !total ? '暂无项目，节点将保存在全局目录。'
         : isEditMode ? '取消勾选会从该项目移除节点。' : '至少选择一个项目。';
-      const upstream = upstreamEditors.get('nodeUpstreamEditor');
-      if (upstream && !upstream.keys.length) syncUpstreamEditor('nodeUpstreamEditor');
+      refreshUpstreamProjects('nodeUpstreamEditor');
     }
 
     function selectedNodeProjectIDs() {
@@ -6775,6 +6782,7 @@
         checkbox.checked = action === 'invert' ? !checkbox.checked : action === 'select';
       });
       if (prefix === 'node') updateNodeProjectSummary();
+      else if (prefix === 'subscription') updateSubscriptionProjectSummary();
       else updateSourceProjectCount(prefix);
     }
 
@@ -6798,8 +6806,8 @@
       document.getElementById('nodeImportContent').value='';
       document.getElementById('nodeProjectSearch').value='';
       document.getElementById('nodeProjectCheckboxes').innerHTML='';
-      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor');
       setNodeModalMode('single');
+      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor', {projectIDs: selectedNodeProjectIDs});
       openSourceDialog('nodeModalOverlay', 'nodeUri');
     }
 
@@ -6810,6 +6818,7 @@
       const token = ++nodeModalToken;
       const scope = currentProjectID;
       let inherited = {};
+      let source = n.source;
       let projectIDs = [];
       let shared = false;
       try {
@@ -6818,6 +6827,7 @@
         if (!response.ok) throw new Error(data.error || '加载节点项目范围失败');
         shared = Boolean(data.shared);
         inherited = data.subscription_upstreams || {};
+        source = data.node?.source || source;
         projectIDs = Array.isArray(data.project_ids) ? data.project_ids : [];
       } catch (error) {
         if (token === nodeModalToken) showToast(error.message || '加载节点项目范围失败', 'error');
@@ -6837,8 +6847,11 @@
       document.getElementById('nodeUri').defaultValue = n.uri;
       document.getElementById('nodeUri').value = n.uri;
       document.getElementById('nodeEditName').value = n.name;
-      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor', {scope, keys:[n.id], inherited});
       setNodeModalMode('single');
+      mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor', {
+        scope, keys: [n.id], inherited, subscriptionNode: source === 'subscription',
+        projectIDs: shared ? selectedNodeProjectIDs : () => scope ? [scope] : projectIDs,
+      });
       openSourceDialog('nodeModalOverlay', 'nodeUri');
     }
 
