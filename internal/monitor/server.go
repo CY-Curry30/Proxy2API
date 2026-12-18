@@ -2764,7 +2764,7 @@ func (s *Server) enqueueAsyncMutation(w http.ResponseWriter, r *http.Request, sp
 			if resolveErr != nil {
 				return nil, resolveErr
 			}
-			request := r.Clone(ctx)
+			request := r.Clone(context.WithValue(ctx, taskReporterKey, reporter))
 			request.URL = &clonedURL
 			request.Body = io.NopCloser(bytes.NewReader(body))
 			request.ContentLength = int64(len(body))
@@ -5167,6 +5167,25 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ReportNodeImportProgress counts parsed entries, including skipped ones.
+// Reserve the last part of the task for persistence, routing and reload.
+func ReportNodeImportProgress(ctx context.Context, processed, total, skipped int) {
+	reporter := taskReporterFromContext(ctx)
+	if reporter == nil || total == 0 {
+		return
+	}
+	message := "正在检查并添加节点"
+	if processed == total {
+		message = "正在保存节点配置"
+		if skipped == total {
+			message = "没有需要新增的节点"
+		}
+	}
+	reporter.Update(10+65*float64(processed)/float64(total), message, map[string]int{
+		"processed": processed, "total": total, "skipped": skipped,
+	})
+}
+
 // handleNodeImport parses YAML/TXT/pasted content and atomically adds nodes.
 func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -5196,10 +5215,11 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 	)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBodySize)
 	var req struct {
-		Content    string            `json:"content"`
-		Filename   string            `json:"filename,omitempty"`
-		ProjectIDs []string          `json:"project_ids,omitempty"`
-		Upstream   *UpstreamMutation `json:"upstream,omitempty"`
+		Content     string            `json:"content"`
+		Filename    string            `json:"filename,omitempty"`
+		SummaryOnly bool              `json:"summary_only,omitempty"`
+		ProjectIDs  []string          `json:"project_ids,omitempty"`
+		Upstream    *UpstreamMutation `json:"upstream,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -5225,12 +5245,15 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	reporter := taskReporterFromContext(r.Context())
+	reporter.Update(5, "正在解析节点配置", nil)
 	nodes, err := config.ParseNodeImportContent(req.Content)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, map[string]any{"error": err.Error()})
 		return
 	}
+	ReportNodeImportProgress(r.Context(), 0, len(nodes), 0)
 	s.routingMu.Lock()
 	defer s.routingMu.Unlock()
 	added, skipped, err := s.nodeMgr.ImportConfigNodes(r.Context(), nodes)
@@ -5238,19 +5261,24 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 		s.respondNodeError(w, err)
 		return
 	}
-	if err := s.configureAddedNodes(r.Context(), added, nodeInclude, nodeExclude, req.Upstream); err != nil {
-		s.respondNodeError(w, err)
-		return
-	}
-
 	response := map[string]any{
 		"parsed":  len(nodes),
 		"added":   len(added),
 		"skipped": skipped,
-		"nodes":   added,
 		"message": fmt.Sprintf("已导入 %d 个节点", len(added)),
 	}
+	// The WebUI refreshes the list separately. Keep its counts and reload
+	// outcome below the async result size limit even for large imports.
+	if !req.SummaryOnly {
+		response["nodes"] = added
+	}
 	if len(added) > 0 {
+		reporter.Update(80, "正在应用项目配置", nil)
+		if err := s.configureAddedNodes(r.Context(), added, nodeInclude, nodeExclude, req.Upstream); err != nil {
+			s.respondNodeError(w, err)
+			return
+		}
+		reporter.Update(90, "正在重载节点池", nil)
 		s.reloadAfterNodeChange(r.Context(), response, fmt.Sprintf("已导入 %d 个节点并重载生效", len(added)))
 	}
 	writeJSON(w, response)

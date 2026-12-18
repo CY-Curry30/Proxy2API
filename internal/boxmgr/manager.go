@@ -935,7 +935,13 @@ func (m *Manager) ImportConfigNodes(ctx context.Context, nodes []config.NodeConf
 
 	added := make([]config.NodeConfig, 0, len(nodes))
 	skipped := 0
-	for _, node := range nodes {
+	// Bound progress updates even when importing a large file. Count at the
+	// start of the next iteration so every skip path is included.
+	step := (len(nodes) + 99) / 100
+	for i, node := range nodes {
+		if i > 0 && i%step == 0 {
+			monitor.ReportNodeImportProgress(ctx, i, len(nodes), skipped)
+		}
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
 				cfg.Nodes = backup
@@ -971,6 +977,7 @@ func (m *Manager) ImportConfigNodes(ctx context.Context, nodes []config.NodeConf
 		added = append(added, normalized)
 	}
 
+	monitor.ReportNodeImportProgress(ctx, len(nodes), len(nodes), skipped)
 	if len(added) == 0 {
 		return []config.NodeConfig{}, skipped, nil
 	}

@@ -4,7 +4,18 @@ import "context"
 
 type contextKey string
 
-const managerKey contextKey = "Proxy2API.monitor"
+const (
+	managerKey      contextKey = "Proxy2API.monitor"
+	taskReporterKey contextKey = "Proxy2API.monitor.taskReporter"
+)
+
+func taskReporterFromContext(ctx context.Context) *TaskReporter {
+	if ctx == nil {
+		return nil
+	}
+	reporter, _ := ctx.Value(taskReporterKey).(*TaskReporter)
+	return reporter
+}
 
 // ContextWith attaches the manager into context so downstream components can reuse it.
 func ContextWith(ctx context.Context, mgr *Manager) context.Context {

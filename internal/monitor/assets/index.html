@@ -792,6 +792,12 @@
     #fullscreenLoadingText { font-size: 16px; font-weight: 650; }
     #fullscreenLoadingSubtext { margin-top: 6px; font-size: 14px; line-height: 1.5; }
     #fullscreenLoadingSubtext:empty { display: none; }
+    #nodeImportProgress { width: min(300px, 100%); margin: 16px auto 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .loading-panel:has(#nodeImportProgress:not([hidden])) { width: 366px; }
+    #nodeImportProgress .progress-bar { height: 6px; border-radius: 3px; overflow: hidden; }
+    #nodeImportProgress .progress-fill { background: var(--primary); }
+    .import-progress-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 8px; }
+    #nodeImportCounts { color: var(--text-muted); text-align: left; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
     .node-latency { font-weight: 600; white-space: nowrap; }
@@ -2327,6 +2333,15 @@
       </svg>
       <div id="fullscreenLoadingText">处理中...</div>
       <div id="fullscreenLoadingSubtext"></div>
+      <div id="nodeImportProgress" hidden>
+        <div class="progress-bar" role="progressbar" aria-label="节点导入进度" aria-valuenow="0">
+          <div class="progress-fill"></div>
+        </div>
+        <div class="import-progress-summary">
+          <span id="nodeImportCounts"></span>
+          <strong id="nodeImportPercent"></strong>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -2345,7 +2360,7 @@
     let projectExcludedNodeIDs = new Set();
     const rawFetch = window.fetch.bind(window);
 
-    async function waitForAsyncTask(taskID, statusURL, signal) {
+    async function waitForAsyncTask(taskID, statusURL, signal, onProgress) {
       const startedAt = Date.now();
       let delay = 250;
       while (Date.now() - startedAt < 60 * 60 * 1000) {
@@ -2354,6 +2369,7 @@
         if (!response.ok) throw new Error(`后台任务状态查询失败 (${response.status})`);
         const task = await response.json();
         if (task.status === 'succeeded' || task.status === 'failed' || task.status === 'canceled') return task;
+        if (task.progress < 100) onProgress?.(task);
         await new Promise(resolve => setTimeout(resolve, delay));
         delay = Math.min(1000, Math.round(delay * 1.4));
       }
@@ -2370,7 +2386,7 @@
         return response;
       }
       if (!accepted || !accepted.task_id) return response;
-      const task = await waitForAsyncTask(accepted.task_id, accepted.status_url, init && init.signal);
+      const task = await waitForAsyncTask(accepted.task_id, accepted.status_url, init?.signal, init?.onTaskProgress);
       const nested = task.result || {};
       const data = Object.prototype.hasOwnProperty.call(nested, 'data') ? nested.data : {};
       const failed = task.status !== 'succeeded';
@@ -2611,6 +2627,7 @@
     }
 
     function showFullscreenLoading(text, subtext) {
+      document.getElementById('nodeImportProgress').hidden = true;
       document.getElementById('fullscreenLoadingText').textContent = text || '处理中...';
       document.getElementById('fullscreenLoadingSubtext').textContent = subtext || '';
       const el = document.getElementById('fullscreenLoading');
@@ -2618,6 +2635,21 @@
     }
     function hideFullscreenLoading() {
       document.getElementById('fullscreenLoading').style.display = 'none';
+      document.getElementById('nodeImportProgress').hidden = true;
+    }
+
+    function updateNodeImportProgress({status, message, progress, result}) {
+      const panel = document.getElementById('nodeImportProgress');
+      const percent = Math.round(progress);
+      const counts = result?.total
+        ? `已处理 ${result.processed} / ${result.total}，跳过 ${result.skipped}`
+        : '等待统计节点数量';
+      document.getElementById('fullscreenLoadingSubtext').textContent = status === 'queued' ? '正在排队' : message;
+      document.getElementById('nodeImportCounts').textContent = counts;
+      document.getElementById('nodeImportPercent').textContent = percent + '%';
+      panel.querySelector('.progress-bar').setAttribute('aria-valuenow', percent);
+      panel.querySelector('.progress-fill').style.width = percent + '%';
+      panel.hidden = false;
     }
 
     // Chart instances
@@ -6810,12 +6842,34 @@
       openSourceDialog('nodeModalOverlay', 'nodeUri');
     }
 
-    function handleNodeFormSubmit(event) {
-      return nodeModalImportMode() ? handleNodeImportSubmit(event) : handleNodeSubmit(event);
+    async function handleNodeFormSubmit(event) {
+      event.preventDefault();
+      const submit = document.getElementById('nodeSubmitBtn');
+      if (submit.disabled) return;
+      const dialog = document.getElementById('nodeModalOverlay');
+      submit.disabled = true;
+      dialog.inert = true;
+      try {
+        if (nodeModalImportMode()) await handleNodeImportSubmit();
+        else await handleNodeSubmit();
+      } finally {
+        hideFullscreenLoading();
+        dialog.inert = false;
+        submit.disabled = false;
+        if (dialog.classList.contains('show')) submit.focus({preventScroll: true});
+      }
     }
 
-    async function handleNodeSubmit(e) {
-      e.preventDefault();
+    async function readNodeSaveResult(response) {
+      const data = await response.json();
+      // A failed reload marks the task failed even though the nodes were saved.
+      const saved = data.task?.result?.data;
+      if (saved?.reload_error || saved?.shared_reload_error) return saved;
+      if (!response.ok || data.error) throw new Error(data.error || '节点保存失败');
+      return data;
+    }
+
+    async function handleNodeSubmit() {
       const projects = nodeProjectPickerProjects();
       // 编辑项目本地节点时不涉及共享范围；共享节点与新增节点都必须至少选一个项目。
       const scopeEditable = !isEditMode || editingNodeShared;
@@ -6830,6 +6884,7 @@
           if (sameNode && (!requiresProject || sameProjectSelection(projectIDs, editingNodeProjectIDs))) {
             if (draft) {
               const state = upstreamEditors.get('nodeUpstreamEditor');
+              showFullscreenLoading('正在修改节点', '正在保存前置代理配置');
               await saveEditedUpstream({...draft, kind:'node', node_ids:state.keys});
               showToast('节点前置代理已保存');
               await loadConfigNodes();
@@ -6843,20 +6898,17 @@
         const editName = document.getElementById('nodeEditName').value;
         const url = globalScopePath(isEditMode ? '/api/nodes/config/'+encodeURIComponent(editName) : '/api/nodes/config');
         const method = isEditMode ? 'PUT' : 'POST';
-        const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(p)});
-		const d = await r.json();
-		if(r.ok) {
-		  closeSourceDialog('nodeModalOverlay');
-		  const reloadError = d.reload_error || d.shared_reload_error;
-		  if(reloadError) showToast(`节点已保存，但自动重载失败：${reloadError}`, 'error');
-		  else if(d.scope_warning) showToast(`节点已保存，但${d.scope_warning}`, 'error');
-		  else showToast(d.message || '节点已保存并生效');
-		  await loadConfigNodes();
-		  refresh();
-		} else {
-		  showToast(d.error || '节点保存失败', 'error');
-		}
-      } catch(e){ showToast(e.message || '加载节点失败', 'error'); }
+        showFullscreenLoading(isEditMode ? '正在修改节点' : '正在添加节点', '正在保存节点配置并重载节点池');
+        const response = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(p)});
+        const data = await readNodeSaveResult(response);
+        closeSourceDialog('nodeModalOverlay');
+        const reloadError = data.reload_error || data.shared_reload_error;
+        if (reloadError) showToast(`节点已保存，但自动重载失败：${reloadError}`, 'error');
+        else if (data.scope_warning) showToast(`节点已保存，但${data.scope_warning}`, 'error');
+        else showToast(data.message || '节点已保存并生效');
+        await loadConfigNodes();
+        refresh();
+      } catch (error) { showToast(error.message || '节点保存失败', 'error'); }
     }
     async function deleteSelectedConfigNodes() {
       const selected = configNodes.filter(node => selectedConfigNodeIDs.has(node.id));
@@ -7006,8 +7058,7 @@
         showToast('读取文件失败', 'error');
       }
     }
-    async function handleNodeImportSubmit(event) {
-      event.preventDefault();
+    async function handleNodeImportSubmit() {
       const content = document.getElementById('nodeImportContent').value.trim();
       const file = document.getElementById('nodeImportFile').files[0];
       if (!content) { showToast('请输入或选择节点配置', 'error'); return; }
@@ -7017,24 +7068,29 @@
         showToast('请至少选择一个项目', 'error');
         return;
       }
-      const payload = {content, filename: file ? file.name : ''};
+      const payload = {content, filename: file ? file.name : '', summary_only: true};
       if (projects.length) payload.project_ids = projectIDs;
-      showFullscreenLoading('导入节点中...', '正在解析配置并重载节点池');
       try {
         const draft = changedUpstreamDraft('nodeUpstreamEditor');
         if (draft) payload.upstream = draft;
+        showFullscreenLoading('正在批量导入节点');
+        updateNodeImportProgress({progress: 0, message: '正在提交节点配置'});
         const response = await fetch(globalScopePath('/api/nodes/import'), {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
+          onTaskProgress: updateNodeImportProgress,
           body: JSON.stringify(payload)
         });
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '导入失败');
+        const data = await readNodeSaveResult(response);
+        updateNodeImportProgress({
+          progress: 100, message: '正在刷新节点列表',
+          result: {processed: data.parsed, total: data.parsed, skipped: data.skipped}
+        });
         closeSourceDialog('nodeModalOverlay');
         const skipped = data.skipped ? `，跳过 ${data.skipped} 个重复或无效节点` : '';
         const reloadError = data.reload_error || data.shared_reload_error;
         if (reloadError) {
-          showToast(`已导入 ${data.added || 0} 个节点，但重载失败：${reloadError}`, 'error');
+          showToast(`已导入 ${data.added || 0} 个节点${skipped}，但重载失败：${reloadError}`, 'error');
         } else {
           showToast(`已导入 ${data.added || 0} 个节点${skipped}`);
         }
@@ -7042,8 +7098,6 @@
         refresh();
       } catch (error) {
         showToast(error.message || '导入失败', 'error');
-      } finally {
-        hideFullscreenLoading();
       }
     }
 
