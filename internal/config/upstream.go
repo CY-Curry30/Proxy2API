@@ -221,6 +221,9 @@ func (c *Config) saveRoutingFields(membership bool) error {
 		if err := set("excluded_subscriptions", c.ExcludedSubscriptions, len(c.ExcludedSubscriptions) == 0); err != nil {
 			return err
 		}
+		if err := set("subscription_priority_overrides", c.SubscriptionPriorityOverrides, len(c.SubscriptionPriorityOverrides) == 0); err != nil {
+			return err
+		}
 	}
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {

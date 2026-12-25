@@ -59,16 +59,18 @@ type Config struct {
 	// AutoDisabledSubscriptions holds subscriptions closed by the traffic/expiry
 	// rule. They are kept apart from the manual list so a renewal can reopen them
 	// automatically while an operator's own pause is never undone by a refresh.
-	AutoDisabledSubscriptions []string `yaml:"auto_disabled_subscriptions,omitempty"`
-	SelectedSubscriptions     []string `yaml:"selected_subscriptions,omitempty"` // 项目选定的订阅子集，空表示全部选中
-	ExcludedSubscriptions     []string `yaml:"excluded_subscriptions,omitempty"` // 项目排除的共享订阅
-	ExcludedNodes             []string `yaml:"excluded_nodes,omitempty"`         // 项目排除的共享节点稳定 ID
-	QuarantinedNodes          []string `yaml:"quarantined_nodes,omitempty"`      // 项目小黑屋：手动关入的节点稳定 ID，只能手动释放
-	ExternalIP                string   `yaml:"external_ip"`                      // 外部 IP 地址，用于导出时替换 0.0.0.0
-	LogLevel                  string   `yaml:"log_level"`
-	SkipCertVerify            bool     `yaml:"skip_cert_verify"` // 全局跳过 SSL 证书验证
-	ClashAPIPort              uint16   `yaml:"-" json:"-"`       // Runtime-only, assigned by the project registry.
-	ProbeOnly                 bool     `yaml:"-" json:"-"`       // Internal catalog: outbounds only, with no proxy or traffic API listeners.
+	AutoDisabledSubscriptions     []string       `yaml:"auto_disabled_subscriptions,omitempty"`
+	SelectedSubscriptions         []string       `yaml:"selected_subscriptions,omitempty"`          // 项目选定的订阅子集，空表示全部选中
+	ExcludedSubscriptions         []string       `yaml:"excluded_subscriptions,omitempty"`          // 项目排除的共享订阅
+	SubscriptionPriorityOverrides map[string]int `yaml:"subscription_priority_overrides,omitempty"` // 项目级订阅优先级覆盖
+	NodePriorityOverrides         map[string]int `yaml:"node_priority_overrides,omitempty"`         // 项目级节点优先级覆盖
+	ExcludedNodes                 []string       `yaml:"excluded_nodes,omitempty"`                  // 项目排除的共享节点稳定 ID
+	QuarantinedNodes              []string       `yaml:"quarantined_nodes,omitempty"`               // 项目小黑屋：手动关入的节点稳定 ID，只能手动释放
+	ExternalIP                    string         `yaml:"external_ip"`                               // 外部 IP 地址，用于导出时替换 0.0.0.0
+	LogLevel                      string         `yaml:"log_level"`
+	SkipCertVerify                bool           `yaml:"skip_cert_verify"` // 全局跳过 SSL 证书验证
+	ClashAPIPort                  uint16         `yaml:"-" json:"-"`       // Runtime-only, assigned by the project registry.
+	ProbeOnly                     bool           `yaml:"-" json:"-"`       // Internal catalog: outbounds only, with no proxy or traffic API listeners.
 
 	filePath              string `yaml:"-"` // 配置文件路径，用于保存
 	recoveredStateCatalog bool   `yaml:"-"`
@@ -311,6 +313,7 @@ type SubscriptionFetchOptions struct {
 type NodeConfig struct {
 	Name            string     `yaml:"name" json:"name"`
 	URI             string     `yaml:"uri" json:"uri"`
+	Priority        int        `yaml:"priority,omitempty" json:"priority,omitempty"`
 	Port            uint16     `yaml:"port,omitempty" json:"port,omitempty"`
 	Username        string     `yaml:"username,omitempty" json:"username,omitempty"`
 	Password        string     `yaml:"password,omitempty" json:"password,omitempty"`
@@ -752,6 +755,10 @@ func LoadSettingsReadOnly(path string) (*Config, error) {
 	if err := cfg.normalize(); err != nil {
 		return nil, err
 	}
+	for rawURL, setting := range cfg.SubscriptionUpdates {
+		setting.Priority = 0
+		cfg.SubscriptionUpdates[rawURL] = setting
+	}
 	return cfg, nil
 }
 
@@ -767,10 +774,15 @@ func LoadShared(path string) (*Config, error) {
 	if err := cfg.normalize(); err != nil {
 		return nil, err
 	}
+	for rawURL, setting := range cfg.SubscriptionUpdates {
+		setting.Priority = 0
+		cfg.SubscriptionUpdates[rawURL] = setting
+	}
 	for idx := range cfg.Nodes {
 		cfg.Nodes[idx].Port = 0
 		cfg.Nodes[idx].Username = ""
 		cfg.Nodes[idx].Password = ""
+		cfg.Nodes[idx].Priority = 0
 	}
 	return cfg, nil
 }
@@ -3206,6 +3218,7 @@ func (c *Config) SaveNodes() error {
 		cleanNode := NodeConfig{
 			Name:     node.Name,
 			URI:      node.URI,
+			Priority: node.Priority,
 			Port:     node.Port,
 			Username: node.Username,
 			Password: node.Password,
@@ -3311,6 +3324,8 @@ func (c *Config) SaveSettings() error {
 	saveCfg.AutoDisabledSubscriptions = c.AutoDisabledSubscriptions
 	saveCfg.SelectedSubscriptions = c.SelectedSubscriptions
 	saveCfg.ExcludedSubscriptions = c.ExcludedSubscriptions
+	saveCfg.SubscriptionPriorityOverrides = CloneSubscriptionPriorityOverrides(c.SubscriptionPriorityOverrides)
+	saveCfg.NodePriorityOverrides = CloneNodePriorityOverrides(c.NodePriorityOverrides)
 	saveCfg.ExcludedNodes = c.ExcludedNodes
 	saveCfg.QuarantinedNodes = c.QuarantinedNodes
 	saveCfg.SubscriptionRefresh = c.SubscriptionRefresh
@@ -3392,6 +3407,10 @@ func (c *Config) saveSharedSettings() error {
 	c.normalizeDisabledSubscriptions()
 	doc.Subscriptions = append([]string(nil), c.Subscriptions...)
 	doc.SubscriptionUpdates = CloneSubscriptionUpdates(c.SubscriptionUpdates)
+	for rawURL, setting := range doc.SubscriptionUpdates {
+		setting.Priority = 0
+		doc.SubscriptionUpdates[rawURL] = setting
+	}
 	doc.DisabledSubscriptions = append([]string(nil), c.DisabledSubscriptions...)
 	doc.AutoDisabledSubscriptions = append([]string(nil), c.AutoDisabledSubscriptions...)
 	return c.saveSharedDocument(doc)
@@ -3406,7 +3425,7 @@ func (c *Config) saveSharedNodes() error {
 	var fileNodes []NodeConfig
 	for _, node := range c.Nodes {
 		clean := NodeConfig{
-			Name: node.Name, URI: node.URI,
+			Name: node.Name, URI: node.URI, Priority: 0,
 			Source: node.Source, SubscriptionURL: node.SubscriptionURL,
 		}
 		switch node.Source {

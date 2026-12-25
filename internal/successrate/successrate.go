@@ -13,7 +13,17 @@ const (
 	DefaultPrior         = 0.9
 	StaleAfter           = 30 * time.Minute
 	DefaultHalfLife      = 30 * time.Minute
+	PriorityScoreStep    = 0.01
 )
+
+// AdjustScoreForPriority adds one percentage point per subscription priority
+// level while keeping the observed success rate and its score unchanged.
+func AdjustScoreForPriority(score float64, priority int) float64 {
+	if priority <= 0 {
+		return score
+	}
+	return score + float64(priority)*PriorityScoreStep
+}
 
 // WindowSize preserves negative values for legacy cumulative scoring.
 func WindowSize(size int) int {

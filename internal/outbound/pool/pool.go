@@ -98,6 +98,7 @@ type MemberMeta struct {
 	ListenAddress    string
 	Port             uint16
 	SubscriptionURL  string
+	Priority         int
 	Suppressed       bool
 	// Quarantined mirrors the project's manual quarantine ("小黑屋") state for
 	// this member. It is never derived from failures.
@@ -115,6 +116,7 @@ type memberState struct {
 	tag      string
 	entry    *monitor.EntryHandle
 	shared   *sharedMemberState
+	priority int
 }
 
 type poolOutbound struct {
@@ -278,6 +280,7 @@ func (p *poolOutbound) initializeMembersLocked() error {
 			tag:      tag,
 			shared:   state,
 			entry:    state.entryHandle(),
+			priority: p.options.Metadata[tag].Priority,
 		}
 
 		members = append(members, member)
@@ -305,6 +308,7 @@ func (p *poolOutbound) registerMembersLocked() {
 			Tag:              member.tag,
 			Name:             meta.Name,
 			URI:              meta.URI,
+			Priority:         meta.Priority,
 			Mode:             meta.Mode,
 			ListenAddress:    meta.ListenAddress,
 			Port:             meta.Port,
@@ -543,20 +547,25 @@ func (p *poolOutbound) acquireMember(network string, tried map[string]bool, stic
 		}
 		return nil, E.New("没有可用的健康代理")
 	}
-	if len(tried) > 0 {
-		filtered := candidates[:0]
-		for _, member := range candidates {
-			if !tried[member.tag] {
-				filtered = append(filtered, member)
+	allCandidates := candidates
+	for len(allCandidates) > 0 {
+		selectionCandidates := allCandidates
+		if len(tried) > 0 {
+			untried := make([]*memberState, 0, len(allCandidates))
+			for _, candidate := range allCandidates {
+				if !tried[candidate.tag] {
+					untried = append(untried, candidate)
+				}
+			}
+			if len(untried) > 0 {
+				selectionCandidates = untried
 			}
 		}
-		if len(filtered) > 0 {
-			candidates = filtered
+		if p.mode != modeSuccess {
+			selectionCandidates = preferredPriorityMembers(selectionCandidates)
 		}
-	}
-	for len(candidates) > 0 {
 		p.explorationMember = nil
-		member := p.selectMember(candidates, stickyKey)
+		member := p.selectMember(selectionCandidates, stickyKey)
 		if member == nil {
 			break
 		}
@@ -564,14 +573,36 @@ func (p *poolOutbound) acquireMember(network string, tried map[string]bool, stic
 			return lease, nil
 		}
 		// A concurrent result may have closed the circuit after candidate filtering.
-		for i, candidate := range candidates {
+		for i, candidate := range allCandidates {
 			if candidate == member {
-				candidates = append(candidates[:i], candidates[i+1:]...)
+				allCandidates = append(allCandidates[:i], allCandidates[i+1:]...)
 				break
 			}
 		}
 	}
 	return nil, E.New("节点在选取期间变为不可用")
+}
+
+// preferredPriorityMembers limits non-success modes to the highest priority
+// currently usable subscription tier. The configured mode still distributes
+// traffic within that tier.
+func preferredPriorityMembers(candidates []*memberState) []*memberState {
+	if len(candidates) < 2 {
+		return candidates
+	}
+	highest := candidates[0].priority
+	for _, member := range candidates[1:] {
+		if member.priority > highest {
+			highest = member.priority
+		}
+	}
+	preferred := make([]*memberState, 0, len(candidates))
+	for _, member := range candidates {
+		if member.priority == highest {
+			preferred = append(preferred, member)
+		}
+	}
+	return preferred
 }
 
 func (p *poolOutbound) availableMembersLocked(now time.Time, network string, buf []*memberState) []*memberState {
@@ -724,6 +755,7 @@ type successCandidate struct {
 	attempts    float64
 	rawAttempts int
 	lastAt      time.Time
+	baseScore   float64
 	score       float64
 }
 
@@ -774,7 +806,8 @@ func (p *poolOutbound) selectBySuccess(candidates []*memberState, now time.Time)
 		prior = float64(totalSuccess) / float64(totalAttempts)
 	}
 	for i := range stats {
-		stats[i].score = successScore(stats[i].successes, stats[i].attempts, prior, float64(priorStrength))
+		stats[i].baseScore = successScore(stats[i].successes, stats[i].attempts, prior, float64(priorStrength))
+		stats[i].score = successrate.AdjustScoreForPriority(stats[i].baseScore, stats[i].member.priority)
 	}
 
 	best := 0
@@ -822,7 +855,7 @@ func (p *poolOutbound) selectBySuccess(candidates []*memberState, now time.Time)
 // value away.
 func (p *poolOutbound) selectBySuccessLegacy(candidates []*memberState) *memberState {
 	var selected *memberState
-	var bestRate float64
+	var bestRate, bestScore float64
 	hasRate := false
 	for _, member := range candidates {
 		if member.entry == nil {
@@ -832,34 +865,52 @@ func (p *poolOutbound) selectBySuccessLegacy(candidates []*memberState) *memberS
 		if !ok {
 			continue
 		}
+		score := successrate.AdjustScoreForPriority(rate, member.priority)
 		switch {
 		case !hasRate:
-		case rate > bestRate+rateEpsilon:
-		case rate < bestRate-rateEpsilon:
+		case score > bestScore+rateEpsilon:
+		case score < bestScore-rateEpsilon:
 			continue
 		case !preferOnTie(member, selected):
 			continue
 		}
 		selected = member
 		bestRate = rate
+		bestScore = score
 		hasRate = true
 	}
 	if selected != nil {
 		p.logger.Debug("success 调度（legacy）：候选 ", len(candidates), " 个，选中 ", selected.tag,
-			"，累计成功率 ", bestRate*100, "%")
+			"，累计成功率 ", bestRate*100, "%，调度分 ", bestScore)
 		return selected
 	}
 	p.logger.Debug("success 调度（legacy）：候选 ", len(candidates), " 个均无成功率数据，降级为最低延迟")
-	return p.selectLowestLatency(candidates)
+	highestPriority := candidates[0].priority
+	for _, member := range candidates[1:] {
+		if member.priority > highestPriority {
+			highestPriority = member.priority
+		}
+	}
+	prioritized := make([]*memberState, 0, len(candidates))
+	for _, member := range candidates {
+		if member.priority == highestPriority {
+			prioritized = append(prioritized, member)
+		}
+	}
+	return p.selectLowestLatency(prioritized)
 }
 
-// explorationCandidate prefers recovery and new nodes without duplicating
-// outstanding dials. Known poor nodes get a slower retry cadence even if idle.
+// explorationCandidate prioritizes subscription priority, then recovery and
+// new-node status, without duplicating outstanding dials. Known poor nodes get
+// a slower retry cadence even if idle.
 func explorationCandidate(stats []successCandidate, best int, now time.Time) (int, bool) {
 	chosen, priority := -1, -1
 	var oldest time.Time
 	for i, item := range stats {
 		if i == best || item.member.shared == nil {
+			continue
+		}
+		if item.member.priority < stats[best].member.priority && math.Abs(item.baseScore-stats[best].baseScore) <= rateEpsilon {
 			continue
 		}
 		_, _, pending, recovering, selected, next := item.member.shared.schedulingState()
@@ -881,7 +932,9 @@ func explorationCandidate(stats []successCandidate, best int, now time.Time) (in
 		} else if item.attempts < 8 {
 			rank = 1
 		}
-		if chosen < 0 || rank > priority || (rank == priority && (selected.Before(oldest) || (selected.Equal(oldest) && item.member.tag < stats[chosen].member.tag))) {
+		if chosen < 0 || item.member.priority > stats[chosen].member.priority ||
+			(item.member.priority == stats[chosen].member.priority && (rank > priority ||
+				(rank == priority && (selected.Before(oldest) || (selected.Equal(oldest) && item.member.tag < stats[chosen].member.tag))))) {
 			chosen, priority, oldest = i, rank, selected
 		}
 	}
@@ -895,7 +948,7 @@ func leastLoadedWithinBand(stats []successCandidate, best int, band float64, now
 	cost, last := dispatchCost(stats[best].member, now)
 	threshold := stats[best].score - band
 	for i := range stats {
-		if i == best || stats[i].score < threshold {
+		if i == best || stats[i].score < threshold || stats[i].member.priority != stats[best].member.priority {
 			continue
 		}
 		candidateCost, candidateLast := dispatchCost(stats[i].member, now)
@@ -1005,6 +1058,9 @@ func preferOnTie(a, b *memberState) bool {
 	}
 	if b == nil {
 		return true
+	}
+	if a.priority != b.priority {
+		return a.priority > b.priority
 	}
 	aLatency, bLatency := measuredLatency(a), measuredLatency(b)
 	switch {

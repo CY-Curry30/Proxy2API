@@ -93,6 +93,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 		}
 		memberTags = append(memberTags, tag)
 		baseOutbounds = append(baseOutbounds, outbound)
+		priority := cfg.EffectiveNodePriority(node)
 		meta := poolout.MemberMeta{
 			ID:              node.StateIDForOccurrence(stateOccurrence),
 			Order:           i,
@@ -103,6 +104,7 @@ func Build(cfg *config.Config) (option.Options, error) {
 			Password:        node.Password,
 			Mode:            cfg.Mode,
 			SubscriptionURL: node.SubscriptionURL,
+			Priority:        priority,
 			Suppressed:      node.Disabled,
 		}
 		meta.RouteFingerprint = upstream.Fingerprint()

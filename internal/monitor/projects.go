@@ -55,19 +55,21 @@ type CooldownSummary struct {
 }
 
 type ProjectRuntimeSettings struct {
-	Mode                  string                      `json:"mode"`
-	ExternalIP            string                      `json:"external_ip"`
-	SkipCertVerify        bool                        `json:"skip_cert_verify"`
-	Listener              ProjectListenerSettings     `json:"listener"`
-	MultiPort             ProjectMultiPortSettings    `json:"multi_port"`
-	Pool                  ProjectPoolSettings         `json:"pool"`
-	Sticky                ProjectStickySettings       `json:"sticky"`
-	Probe                 ProjectProbeSettings        `json:"probe"`
-	Cooldown              ProjectCooldownSettings     `json:"cooldown"`
-	SubscriptionRefresh   ProjectSubscriptionSettings `json:"subscription_refresh"`
-	SelectedSubscriptions []string                    `json:"selected_subscriptions,omitempty"`
-	ExcludedSubscriptions []string                    `json:"excluded_subscriptions,omitempty"`
-	ExcludedNodes         []string                    `json:"excluded_nodes,omitempty"`
+	Mode                          string                      `json:"mode"`
+	ExternalIP                    string                      `json:"external_ip"`
+	SkipCertVerify                bool                        `json:"skip_cert_verify"`
+	Listener                      ProjectListenerSettings     `json:"listener"`
+	MultiPort                     ProjectMultiPortSettings    `json:"multi_port"`
+	Pool                          ProjectPoolSettings         `json:"pool"`
+	Sticky                        ProjectStickySettings       `json:"sticky"`
+	Probe                         ProjectProbeSettings        `json:"probe"`
+	Cooldown                      ProjectCooldownSettings     `json:"cooldown"`
+	SubscriptionRefresh           ProjectSubscriptionSettings `json:"subscription_refresh"`
+	SelectedSubscriptions         []string                    `json:"selected_subscriptions,omitempty"`
+	ExcludedSubscriptions         []string                    `json:"excluded_subscriptions,omitempty"`
+	SubscriptionPriorityOverrides map[string]int              `json:"subscription_priority_overrides"`
+	NodePriorityOverrides         map[string]int              `json:"node_priority_overrides"`
+	ExcludedNodes                 []string                    `json:"excluded_nodes,omitempty"`
 }
 
 type ProjectListenerSettings struct {
@@ -247,6 +249,7 @@ type ProjectController interface {
 	ReloadSharedSources(ctx context.Context) error
 	RewriteSharedSubscriptionReferences(oldURL, newURL string) error
 	ApplySharedSubscriptionMembership(rawURL string, include, exclude []string) error
+	ApplySharedSubscriptionPriority(rawURL string, priority int, projectIDs []string) error
 	// ApplySharedNodeMembership controls which projects inherit a shared node by
 	// maintaining each project's excluded_nodes list. Projects absent from both
 	// lists keep their current relationship.
@@ -254,9 +257,12 @@ type ProjectController interface {
 	// ApplySharedNodeMembershipMany applies one scope decision to several shared
 	// nodes at once, used by batch import.
 	ApplySharedNodeMembershipMany(nodeIDs []string, include, exclude []string) error
+	ApplySharedNodePriorities(nodeIDs []string, priority int, inherit bool, projectIDs []string) error
 	// PruneSharedNodeMemberships drops stale node IDs from every project's
 	// excluded_nodes list after a node is deleted or its identity changes.
 	PruneSharedNodeMemberships(nodeIDs []string) error
+	RewriteSharedNodePriorityReferences(oldID, newID string) error
+	PruneSharedNodePriorityOverrides(nodeIDs []string) error
 	// NodeProjectIDs reports which projects currently inherit a shared node.
 	NodeProjectIDs(nodeID string) ([]string, error)
 	SystemSettings() SystemSettings

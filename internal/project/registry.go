@@ -860,9 +860,11 @@ func runtimeSettings(cfg *config.Config) monitor.ProjectRuntimeSettings {
 		SubscriptionRefresh: monitor.ProjectSubscriptionSettings{
 			Enabled: cfg.SubscriptionRefresh.Enabled, Interval: cfg.SubscriptionRefresh.Interval.String(),
 		},
-		SelectedSubscriptions: append([]string(nil), cfg.SelectedSubscriptions...),
-		ExcludedSubscriptions: append([]string(nil), cfg.ExcludedSubscriptions...),
-		ExcludedNodes:         append([]string(nil), cfg.ExcludedNodes...),
+		SelectedSubscriptions:         append([]string(nil), cfg.SelectedSubscriptions...),
+		ExcludedSubscriptions:         append([]string(nil), cfg.ExcludedSubscriptions...),
+		SubscriptionPriorityOverrides: config.CloneSubscriptionPriorityOverrides(cfg.SubscriptionPriorityOverrides),
+		NodePriorityOverrides:         config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides),
+		ExcludedNodes:                 append([]string(nil), cfg.ExcludedNodes...),
 	}
 }
 
@@ -1310,6 +1312,22 @@ func applyRuntimeSettings(cfg *config.Config, settings monitor.ProjectRuntimeSet
 	if settings.ExcludedSubscriptions != nil {
 		cfg.ExcludedSubscriptions = append([]string(nil), settings.ExcludedSubscriptions...)
 	}
+	if settings.SubscriptionPriorityOverrides != nil {
+		for rawURL, priority := range settings.SubscriptionPriorityOverrides {
+			if strings.TrimSpace(rawURL) == "" || priority < 0 {
+				return errors.New("订阅优先级必须是非负整数")
+			}
+		}
+		cfg.SubscriptionPriorityOverrides = config.CloneSubscriptionPriorityOverrides(settings.SubscriptionPriorityOverrides)
+	}
+	if settings.NodePriorityOverrides != nil {
+		for nodeID, priority := range settings.NodePriorityOverrides {
+			if strings.TrimSpace(nodeID) == "" || priority < 0 {
+				return errors.New("节点优先级必须是非负整数")
+			}
+		}
+		cfg.NodePriorityOverrides = config.CloneNodePriorityOverrides(settings.NodePriorityOverrides)
+	}
 	if settings.ExcludedNodes != nil {
 		cfg.ExcludedNodes = append([]string(nil), settings.ExcludedNodes...)
 	}
@@ -1683,6 +1701,7 @@ func (r *Registry) ApplySharedSubscriptionMembership(rawURL string, include, exc
 		before.Upstreams = cfg.Upstreams.Clone()
 		before.SelectedSubscriptions = append([]string(nil), cfg.SelectedSubscriptions...)
 		before.ExcludedSubscriptions = append([]string(nil), cfg.ExcludedSubscriptions...)
+		before.SubscriptionPriorityOverrides = config.CloneSubscriptionPriorityOverrides(cfg.SubscriptionPriorityOverrides)
 		selected := append([]string(nil), cfg.SelectedSubscriptions...)
 		excluded := append([]string(nil), cfg.ExcludedSubscriptions...)
 		if desired[id] {
@@ -1724,6 +1743,26 @@ func (r *Registry) ApplySharedSubscriptionMembership(rawURL string, include, exc
 	return nil
 }
 
+func (r *Registry) ApplySharedSubscriptionPriority(rawURL string, priority int, projectIDs []string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" || len(projectIDs) == 0 {
+		return nil
+	}
+	if priority < 0 {
+		return errors.New("订阅优先级必须是非负整数")
+	}
+	return r.applyProjectPriorityOverrides(projectIDs, func(cfg *config.Config) {
+		if cfg.SubscriptionPriorityOverrides == nil {
+			cfg.SubscriptionPriorityOverrides = make(map[string]int)
+		}
+		if priority == 0 {
+			delete(cfg.SubscriptionPriorityOverrides, rawURL)
+		} else {
+			cfg.SubscriptionPriorityOverrides[rawURL] = priority
+		}
+	})
+}
+
 // ApplySharedNodeMembership attaches a shared node to the projects listed in
 // include and hides it from those listed in exclude by maintaining each
 // project's excluded_nodes list. Projects absent from both lists keep their
@@ -1740,6 +1779,95 @@ func (r *Registry) ApplySharedNodeMembershipMany(nodeIDs []string, include, excl
 	r.catalogMu.Lock()
 	defer r.catalogMu.Unlock()
 	return r.applySharedNodeMembershipMany(nodeIDs, include, exclude)
+}
+
+func (r *Registry) ApplySharedNodePriorities(nodeIDs []string, priority int, inherit bool, projectIDs []string) error {
+	nodeIDs = normalizeNodeIDs(nodeIDs)
+	if len(nodeIDs) == 0 || len(projectIDs) == 0 {
+		return nil
+	}
+	if priority < 0 {
+		return errors.New("节点优先级必须是非负整数")
+	}
+	return r.applyProjectPriorityOverrides(projectIDs, func(cfg *config.Config) {
+		if cfg.NodePriorityOverrides == nil {
+			cfg.NodePriorityOverrides = make(map[string]int)
+		}
+		for _, nodeID := range nodeIDs {
+			if inherit || priority == 0 {
+				delete(cfg.NodePriorityOverrides, nodeID)
+			} else {
+				cfg.NodePriorityOverrides[nodeID] = priority
+			}
+		}
+	})
+}
+
+func (r *Registry) applyProjectPriorityOverrides(projectIDs []string, mutate func(*config.Config)) error {
+	ids := normalizeNodeIDs(projectIDs)
+	if len(ids) == 0 {
+		return nil
+	}
+	r.catalogMu.Lock()
+	defer r.catalogMu.Unlock()
+	r.mu.RLock()
+	runtimes := make(map[string]*Runtime, len(ids))
+	for _, id := range ids {
+		if runtime, ok := r.runtimes[id]; ok {
+			runtimes[id] = runtime
+		}
+	}
+	r.mu.RUnlock()
+	sort.Strings(ids)
+	updates := make([]nodeReferenceUpdate, 0, len(ids))
+	for _, id := range ids {
+		runtime, ok := runtimes[id]
+		if !ok {
+			return fmt.Errorf("项目 %q 不存在", id)
+		}
+		cfg, err := config.LoadSettingsReadOnly(runtime.configPath)
+		if err != nil {
+			return fmt.Errorf("加载项目 %q 的节点优先级失败: %w", id, err)
+		}
+		before := *cfg
+		before.NodePriorityOverrides = config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+		before.SubscriptionPriorityOverrides = config.CloneSubscriptionPriorityOverrides(cfg.SubscriptionPriorityOverrides)
+		mutate(cfg)
+		if equalPriorityMaps(before.NodePriorityOverrides, cfg.NodePriorityOverrides) && equalPriorityMaps(before.SubscriptionPriorityOverrides, cfg.SubscriptionPriorityOverrides) {
+			continue
+		}
+		updates = append(updates, nodeReferenceUpdate{runtime: runtime, before: &before, after: cfg})
+	}
+	saved := make([]nodeReferenceUpdate, 0, len(updates))
+	for _, update := range updates {
+		if err := update.after.SaveSettings(); err != nil {
+			rollbackErrors := []error{fmt.Errorf("保存项目优先级失败: %w", err)}
+			for index := len(saved) - 1; index >= 0; index-- {
+				if rollbackErr := saved[index].before.SaveSettings(); rollbackErr != nil {
+					rollbackErrors = append(rollbackErrors, fmt.Errorf("回滚项目优先级失败: %w", rollbackErr))
+				}
+			}
+			return errors.Join(rollbackErrors...)
+		}
+		saved = append(saved, update)
+	}
+	for _, update := range updates {
+		update.runtime.setNodePriorityOverrides(update.after.NodePriorityOverrides)
+		update.runtime.setSubscriptionPriorityOverrides(update.after.SubscriptionPriorityOverrides)
+	}
+	return nil
+}
+
+func equalPriorityMaps(left, right map[string]int) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key, value := range left {
+		if right[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 // The caller holds catalogMu across membership and any staged upstream changes.
@@ -1802,6 +1930,94 @@ func (r *Registry) PruneSharedNodeMemberships(nodeIDs []string) error {
 		}
 		return excluded
 	})
+}
+
+// RewriteSharedNodePriorityReferences migrates project-level node priority
+// overrides when a shared node's stable identity changes or is deleted.
+func (r *Registry) RewriteSharedNodePriorityReferences(oldID, newID string) error {
+	oldID = strings.TrimSpace(oldID)
+	newID = strings.TrimSpace(newID)
+	if oldID == "" || oldID == newID {
+		return nil
+	}
+	return r.rewriteSharedNodePriorityReferences(map[string]string{oldID: newID})
+}
+
+func (r *Registry) PruneSharedNodePriorityOverrides(nodeIDs []string) error {
+	references := make(map[string]string, len(nodeIDs))
+	for _, nodeID := range normalizeNodeIDs(nodeIDs) {
+		references[nodeID] = ""
+	}
+	return r.rewriteSharedNodePriorityReferences(references)
+}
+
+func (r *Registry) rewriteSharedNodePriorityReferences(references map[string]string) error {
+	if len(references) == 0 {
+		return nil
+	}
+
+	r.catalogMu.Lock()
+	defer r.catalogMu.Unlock()
+	r.mu.RLock()
+	runtimes := make(map[string]*Runtime, len(r.runtimes))
+	ids := make([]string, 0, len(r.runtimes))
+	for id, runtime := range r.runtimes {
+		runtimes[id] = runtime
+		ids = append(ids, id)
+	}
+	r.mu.RUnlock()
+	sort.Strings(ids)
+
+	updates := make([]nodeReferenceUpdate, 0, len(ids))
+	for _, id := range ids {
+		runtime := runtimes[id]
+		cfg, err := config.LoadSettingsReadOnly(runtime.configPath)
+		if err != nil {
+			return fmt.Errorf("加载项目 %q 的节点优先级覆盖失败: %w", id, err)
+		}
+		before := *cfg
+		before.NodePriorityOverrides = config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+		changed := false
+		for oldID, rawNewID := range references {
+			priority, exists := cfg.NodePriorityOverrides[oldID]
+			if !exists {
+				continue
+			}
+			newID := strings.TrimSpace(rawNewID)
+			if !changed {
+				cfg.NodePriorityOverrides = config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+			}
+			delete(cfg.NodePriorityOverrides, oldID)
+			if newID != "" {
+				if _, alreadySet := cfg.NodePriorityOverrides[newID]; !alreadySet {
+					cfg.NodePriorityOverrides[newID] = priority
+				}
+			}
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		updates = append(updates, nodeReferenceUpdate{runtime: runtime, before: &before, after: cfg})
+	}
+
+	saved := make([]nodeReferenceUpdate, 0, len(updates))
+	for _, update := range updates {
+		if err := update.after.SaveSettings(); err != nil {
+			rollbackErrors := []error{fmt.Errorf("保存项目节点优先级覆盖失败: %w", err)}
+			for index := len(saved) - 1; index >= 0; index-- {
+				if rollbackErr := saved[index].before.SaveSettings(); rollbackErr != nil {
+					rollbackErrors = append(rollbackErrors, fmt.Errorf("回滚项目节点优先级覆盖失败: %w", rollbackErr))
+				}
+			}
+			return errors.Join(rollbackErrors...)
+		}
+		saved = append(saved, update)
+	}
+	for _, update := range updates {
+		update.runtime.setNodePriorityOverrides(update.after.NodePriorityOverrides)
+	}
+	return nil
 }
 
 // NodeProjectIDs reports which projects currently inherit a shared node. A
@@ -2007,7 +2223,18 @@ func (r *Registry) RewriteSharedSubscriptionReferences(oldURL, newURL string) er
 		_, upstreamChanged := cfg.Upstreams.Subscriptions[oldURL]
 		cfg.Upstreams = cfg.Upstreams.Clone()
 		rewriteUpstreamSubscription(&cfg.Upstreams, oldURL, newURL)
-		if !selectedChanged && !excludedChanged && !upstreamChanged {
+		priorityOverride, hasPriorityOverride := cfg.SubscriptionPriorityOverrides[oldURL]
+		priorityChanged := hasPriorityOverride
+		if priorityChanged {
+			cfg.SubscriptionPriorityOverrides = config.CloneSubscriptionPriorityOverrides(cfg.SubscriptionPriorityOverrides)
+			delete(cfg.SubscriptionPriorityOverrides, oldURL)
+			if newURL != "" {
+				if _, alreadySet := cfg.SubscriptionPriorityOverrides[newURL]; !alreadySet {
+					cfg.SubscriptionPriorityOverrides[newURL] = priorityOverride
+				}
+			}
+		}
+		if !selectedChanged && !excludedChanged && !upstreamChanged && !priorityChanged {
 			continue
 		}
 		cfg.SelectedSubscriptions = selected
@@ -2030,6 +2257,7 @@ func (r *Registry) RewriteSharedSubscriptionReferences(oldURL, newURL string) er
 	}
 	for _, update := range updates {
 		update.runtime.setSubscriptionReferences(update.after.SelectedSubscriptions, update.after.ExcludedSubscriptions)
+		update.runtime.setSubscriptionPriorityOverrides(update.after.SubscriptionPriorityOverrides)
 	}
 	return nil
 }

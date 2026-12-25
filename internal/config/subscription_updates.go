@@ -14,6 +14,8 @@ const DefaultSubscriptionUpdateInterval = 24 * time.Hour
 type SubscriptionUpdateConfig struct {
 	Enabled  bool          `yaml:"enabled" json:"enabled"`
 	Interval time.Duration `yaml:"interval" json:"interval"`
+	// Priority is added to the scheduling score of nodes from this subscription.
+	Priority int `yaml:"priority,omitempty" json:"priority"`
 }
 
 func (c *Config) SubscriptionUpdate(rawURL string) SubscriptionUpdateConfig {
@@ -21,7 +23,81 @@ func (c *Config) SubscriptionUpdate(rawURL string) SubscriptionUpdateConfig {
 	if setting.Interval <= 0 {
 		setting.Interval = DefaultSubscriptionUpdateInterval
 	}
+	if setting.Priority < 0 {
+		setting.Priority = 0
+	}
 	return setting
+}
+
+// SubscriptionPriority returns the project override when present, otherwise
+// the shared subscription priority.
+func (c *Config) SubscriptionPriority(rawURL string) int {
+	if c == nil {
+		return 0
+	}
+	if priority, ok := c.SubscriptionPriorityOverrides[rawURL]; ok {
+		if priority < 0 {
+			return 0
+		}
+		return priority
+	}
+	return 0
+}
+
+func CloneSubscriptionPriorityOverrides(source map[string]int) map[string]int {
+	cloned := make(map[string]int, len(source))
+	for rawURL, priority := range source {
+		cloned[rawURL] = priority
+	}
+	return cloned
+}
+
+// EffectiveNodePriority applies node overrides before subscription priorities.
+func (c *Config) EffectiveNodePriority(node NodeConfig) int {
+	if c != nil {
+		if !c.sourcesOnly {
+			if priority, ok := c.NodePriorityOverrides[node.StateID()]; ok {
+				return nonNegativePriority(priority)
+			}
+		}
+		if node.SubscriptionURL != "" {
+			return c.SubscriptionPriority(node.SubscriptionURL)
+		}
+	}
+	return nonNegativePriority(node.Priority)
+}
+
+// InheritedNodePriority skips the current-scope node override.
+func (c *Config) InheritedNodePriority(node NodeConfig) int {
+	if c != nil {
+		if node.SubscriptionURL != "" {
+			return c.SubscriptionPriority(node.SubscriptionURL)
+		}
+	}
+	return nonNegativePriority(node.Priority)
+}
+
+func (c *Config) NodePriorityOverride(node NodeConfig) (int, bool) {
+	if c == nil {
+		return 0, false
+	}
+	priority, ok := c.NodePriorityOverrides[node.StateID()]
+	return nonNegativePriority(priority), ok
+}
+
+func nonNegativePriority(priority int) int {
+	if priority < 0 {
+		return 0
+	}
+	return priority
+}
+
+func CloneNodePriorityOverrides(source map[string]int) map[string]int {
+	cloned := make(map[string]int, len(source))
+	for nodeID, priority := range source {
+		cloned[nodeID] = priority
+	}
+	return cloned
 }
 
 func CloneSubscriptionUpdates(source map[string]SubscriptionUpdateConfig) map[string]SubscriptionUpdateConfig {

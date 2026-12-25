@@ -446,6 +446,44 @@ func (r *Runtime) setSubscriptionReferences(selected, excluded []string) {
 	}
 }
 
+func (r *Runtime) setSubscriptionPriorityOverrides(overrides map[string]int) {
+	r.mu.RLock()
+	cfg := r.cfg
+	boxMgr := r.boxMgr
+	r.mu.RUnlock()
+	apply := func(target *config.Config) {
+		if target != nil {
+			target.SubscriptionPriorityOverrides = config.CloneSubscriptionPriorityOverrides(overrides)
+		}
+	}
+	apply(cfg)
+	if boxMgr != nil {
+		live := boxMgr.CurrentConfig()
+		if live != cfg {
+			apply(live)
+		}
+	}
+}
+
+func (r *Runtime) setNodePriorityOverrides(overrides map[string]int) {
+	r.mu.RLock()
+	cfg := r.cfg
+	boxMgr := r.boxMgr
+	r.mu.RUnlock()
+	apply := func(target *config.Config) {
+		if target != nil {
+			target.NodePriorityOverrides = config.CloneNodePriorityOverrides(overrides)
+		}
+	}
+	apply(cfg)
+	if boxMgr != nil {
+		live := boxMgr.CurrentConfig()
+		if live != cfg {
+			apply(live)
+		}
+	}
+}
+
 // setExcludedNodes keeps the in-memory project config aligned with a membership
 // change until the next full reload replaces it.
 func (r *Runtime) setExcludedNodes(excluded []string) {

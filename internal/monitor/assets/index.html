@@ -1099,8 +1099,12 @@
 .project-dialog .checkbox-grid:empty { display: none; }
 /* 节点来源：每项一行不换行，「名称 + 链接」；链接占满剩余宽度并截断，悬浮显示完整内容。 */
 .project-dialog .source-choice-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.source-choice { min-width: 0; }
+.project-dialog .source-choice { width: 100%; max-width: none; flex: 1 1 100%; }
+.source-choice { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .source-choice[hidden] { display: none; }
+.source-choice-checkbox { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; cursor: pointer; }
+.source-choice-priority { display: flex; align-items: center; gap: 5px; flex: none; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.source-choice-priority input { width: 66px; min-height: 30px; padding: 4px 6px; }
 /* 固定三列（类型 / 名称 / 链接），所有行列宽一致，链接左侧因此严格对齐。 */
 .source-choice-text {
   display: grid; grid-template-columns: 36px minmax(0, 32%) minmax(0, 1fr); align-items: center;
@@ -1231,11 +1235,17 @@
 .project-list-filters .project-search-field > input[type=search] { min-height: 32px; }
 .project-select-popup .source-project-heading { margin-bottom: 0; gap: 10px; }
 .project-select-popup .source-project-heading > strong { flex: none; color: var(--text-main); font-size: 12px; }
-.subscription-update-row { display: flex; align-items: center; gap: 100px; min-width: 0; }
+.subscription-update-row { display: flex; align-items: center; gap: 20px; min-width: 0; flex-wrap: wrap; }
 .subscription-update-row > .checkbox-row { flex: none; margin: 0; white-space: nowrap; }
 .subscription-update-interval { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .subscription-update-interval > label { flex: none; color: var(--text-main); white-space: nowrap; }
 .subscription-update-interval > input { width: 112px; min-width: 60px; min-height: 36px; }
+.subscription-priority-inline { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.subscription-priority-inline > label { color: var(--text-main); white-space: nowrap; }
+.subscription-priority-inline > input { width: 78px; min-width: 64px; min-height: 36px; }
+.node-priority-input-row { display: flex; align-items: center; gap: 8px; }
+.node-priority-input-row > input[type=number] { width: 100px; }
+.node-priority-input-row > button { white-space: nowrap; }
 .subscription-update-settings:has(#subscriptionUpdateIntervalGroup[hidden]) #subscriptionUpdateIntervalHint { display: none; }
 @media (max-width: 680px) {
   .source-project-heading, .project-list-heading { gap: 8px; }
@@ -1245,6 +1255,7 @@
   .subscription-update-row > .checkbox-row { padding-inline: 4px; gap: 6px; }
   .subscription-update-interval { gap: 6px; flex: 1; }
   .subscription-update-interval > input { width: 100%; max-width: 112px; }
+  .subscription-priority-inline { margin-left: 0; }
 }
 
 </style>
@@ -1505,6 +1516,8 @@
               <option value="success_asc">拨号成功率从低到高</option>
               <option value="score_desc">调度分从高到低</option>
               <option value="score_asc">调度分从低到高</option>
+              <option value="priority_desc">优先级从高到低</option>
+              <option value="priority_asc">优先级从低到高</option>
             </select>
             <select id="nodeRegionFilter" class="setting-input table-tool" onchange="filterByRegion(this.value)" title="区域筛选">
               <option value="all">全部区域</option>
@@ -1515,7 +1528,7 @@
             </select>
             <input id="nodeSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索名称、标签、端口或出口 IP" title="支持名称 / 标签 / 端口 / 地区 / 出口 IP 的模糊匹配，IP 可用 * 通配（如 104.28.*）" oninput="applyNodeFilters(true)" />
           </div>
-          <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量与记录时效；实际选点还会考虑连接数、探索和重试。</div>
+          <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量、记录时效和订阅优先级；实际选点还会考虑连接数、探索和重试。</div>
           <div class="table-container">
             <table>
               <thead>
@@ -1526,7 +1539,7 @@
                   <th>端口</th>
                   <th>延迟</th>
                   <th class="node-traffic" title="本程序累计使用的节点流量；悬停总量查看上传与下载明细">流量</th>
-                  <th title="按实际拨号结果统计；调度分另计样本量、平滑及记录时效">拨号成功率</th>
+                  <th title="按实际拨号结果统计；调度分另计样本量、平滑、记录时效及订阅优先级">拨号成功率</th>
                   <th>探测时间</th>
                   <th class="node-actions-header">操作</th>
                 </tr>
@@ -1602,12 +1615,14 @@
               <option value="default">默认排序</option>
               <option value="asc">名称升序</option>
               <option value="desc">名称降序</option>
+              <option value="priority_asc">优先级升序</option>
+              <option value="priority_desc">优先级降序</option>
             </select>
             <input id="configNodeSearch" class="setting-input table-tool table-search" type="search" placeholder="搜索节点名称或 URL" aria-label="搜索节点名称或 URL" oninput="resetTablePage('configNodes');renderConfigNodes()" />
           </div>
           <div class="table-container">
             <table>
-              <thead><tr><th class="config-node-select-cell"><input id="configNodeSelectAll" class="config-node-select" type="checkbox" onchange="toggleAllVisibleConfigNodes(this.checked)" aria-label="全选本页" title="全选本页" /></th><th>名称</th><th>链接</th><th>来源</th><th>状态</th><th>操作</th></tr></thead>
+              <thead><tr><th class="config-node-select-cell"><input id="configNodeSelectAll" class="config-node-select" type="checkbox" onchange="toggleAllVisibleConfigNodes(this.checked)" aria-label="全选本页" title="全选本页" /></th><th>名称</th><th>链接</th><th>来源</th><th id="configNodesPriorityHeader" title="当前项目中该节点的优先级">优先级</th><th>状态</th><th>操作</th></tr></thead>
               <tbody id="configNodesTableBody"></tbody>
             </table>
             <div id="configNodesEmptyState" class="table-empty-state">暂无节点</div>
@@ -1662,12 +1677,14 @@
               <option value="traffic_desc">节点流量降序</option>
               <option value="usage_asc">使用流量升序</option>
               <option value="usage_desc">使用流量降序</option>
+              <option value="priority_asc">优先级升序</option>
+              <option value="priority_desc">优先级降序</option>
             </select>
             <input id="subscriptionSearchInput" class="setting-input table-tool table-search" type="search" placeholder="搜索订阅名称或 URL" oninput="resetTablePage('subscriptions');renderSubscriptions()" />
           </div>
           <div class="table-container">
             <table class="subscription-table">
-              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th class="subscription-source">订阅</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th id="subscriptionNextRefreshHeader">下次自动更新</th><th class="subscription-action-cell">操作</th></tr></thead>
+              <thead><tr><th style="width:40px;"><input type="checkbox" id="subscriptionSelectAll" onchange="toggleAllSubscriptions(this.checked)" title="全选本页 / 取消本页" /></th><th>状态</th><th class="subscription-source">订阅</th><th id="subscriptionPriorityHeader" title="当前项目中该订阅的优先级">优先级</th><th id="subscriptionProjectsHeader" style="display:none;">使用项目</th><th>节点数</th><th title="订阅返回的已用流量 / 总额度">节点流量</th><th class="subscription-traffic" id="subscriptionUsageHeader" title="本程序使用该订阅累计产生的流量">使用流量</th><th>到期时间</th><th>最后更新</th><th id="subscriptionNextRefreshHeader">下次自动更新</th><th class="subscription-action-cell">操作</th></tr></thead>
               <tbody id="subscriptionsTableBody"></tbody>
             </table>
             <div id="subscriptionsEmptyState" class="table-empty-state">暂无订阅</div>
@@ -1744,13 +1761,13 @@
             </select>
             <input id="debugNodeSearch" class="setting-input table-tool table-search" type="search" aria-label="搜索节点名称或 IP" placeholder="搜索节点名称或 IP" oninput="resetTablePage('debugNodes');renderDebugNodes()" />
           </div>
-          <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量与记录时效；实际选点还会考虑连接数、探索和重试。</div>
+          <div class="success-metric-note">成功率统计连接建立结果，不包含 HTTP 状态或业务结果。调度分仅在最高成功率模式显示，综合样本量、记录时效和订阅优先级；实际选点还会考虑连接数、探索和重试。</div>
           <div class="table-container">
             <table>
               <thead>
                 <tr>
                   <th>节点</th>
-                  <th title="按实际拨号结果统计；调度分另计样本量、平滑及记录时效">拨号成功率</th>
+                  <th title="按实际拨号结果统计；调度分另计样本量、平滑、记录时效及订阅优先级">拨号成功率</th>
                   <th>累计成功 / 失败</th>
                   <th>连接</th>
                   <th>时间线</th>
@@ -1944,6 +1961,15 @@
                   <textarea id="nodeImportContent" class="source-entry" rows="6" required disabled spellcheck="false" placeholder="可直接粘贴 Clash YAML、nodes YAML、Base64 内容，或每行一个节点 URI"></textarea>
                 </div>
               </div>
+              <div class="form-group node-priority-field" id="nodePriorityField">
+                <label for="nodePriority">节点优先级</label>
+                <div class="node-priority-input-row">
+                  <input type="number" id="nodePriority" class="setting-input" min="0" step="1" value="0" oninput="document.getElementById('nodePriorityInherit').checked = false" />
+                  <button type="button" class="btn btn-sm" id="nodePriorityInheritRow" hidden onclick="restoreNodePriority()">恢复原有优先级</button>
+                  <input type="checkbox" id="nodePriorityInherit" hidden />
+                </div>
+                <p class="source-hint" id="nodePriorityHint">手动添加或批量导入的节点默认优先级为 0。订阅节点继承订阅优先级。</p>
+              </div>
             <section class="source-projects" id="nodeProjectSection" aria-labelledby="nodeProjectsTitle" hidden>
               <div class="source-project-heading project-heading-with-hint">
                 <div class="project-heading-meta">
@@ -2001,8 +2027,12 @@
                 <label for="subscriptionUpdateInterval">更新间隔</label>
                 <input type="text" id="subscriptionUpdateInterval" class="setting-input" value="24h" placeholder="24h" aria-describedby="subscriptionUpdateIntervalHint" required disabled />
               </div>
+              <div class="subscription-priority-inline" id="subscriptionPriorityInline">
+                <label for="subscriptionPriority">优先级</label>
+                <input type="number" id="subscriptionPriority" class="setting-input" min="0" step="1" value="0" aria-describedby="subscriptionUpdateIntervalHint" />
+              </div>
             </div>
-            <p class="source-hint"><span id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。在全局或项目中手动更新成功后，该订阅从成功时间重新计时。</span>全局更新完成后，订阅状态和节点会同步到使用该订阅的项目。</p>
+            <p class="source-hint"><span id="subscriptionUpdateIntervalHint">默认 24h，支持 12h、30m 等格式，最短 5 分钟。在全局或项目中手动更新成功后，该订阅从成功时间重新计时。</span>全局更新完成后，订阅状态和节点会同步到使用该订阅的项目。设置的优先级作用于该订阅下的所有节点，并应用到勾选的项目。</p>
           </div>
           <input type="hidden" id="subscriptionOriginalURL" />
           <section class="source-projects" id="subscriptionProjectSection" aria-labelledby="subscriptionProjectsTitle" hidden>
@@ -2261,7 +2291,7 @@
               <div class="source-project-heading">
                 <div class="project-heading-meta"><h3>订阅与节点</h3></div>
               </div>
-              <p class="source-hint project-source-hint" id="projectSubscriptionsHint">勾选此项目使用的订阅和非订阅节点。</p>
+              <p class="source-hint project-source-hint" id="projectSubscriptionsHint">勾选此项目使用的订阅和非订阅节点。订阅优先级可在每行调整，留在全局值时会跟随全局设置。</p>
               <div class="project-source-toolbar">
                 <div class="project-source-filter" id="projectSourceFilter" role="group" aria-label="按类型筛选">
                   <button type="button" data-filter="all" aria-pressed="true">全部 <span data-count="all">0</span></button>
@@ -2461,6 +2491,7 @@
     // 只有共享节点才谈得上“项目可用范围”。
     let editingNodeProjectIDs = null;
     let editingNodeShared = false;
+    let editingNodeSource = 'inline';
     let nodeModalToken = 0;
     let configNodes = [];
     let visibleConfigNodeIDs = [];
@@ -3582,6 +3613,20 @@
       document.querySelectorAll('#projectSubscriptionCheckboxes input[data-kind="node"]').forEach(cb => {
         if (!cb.checked) excludedNodes.add(cb.value);
       });
+      const priorityOverrides = {...(editingProject?.settings?.subscription_priority_overrides || {})};
+      const nodePriorityOverrides = {...(editingProject?.settings?.node_priority_overrides || {})};
+      document.querySelectorAll('#projectSubscriptionCheckboxes input[data-subscription-priority]').forEach(input => {
+        const priority = Math.max(0, Number.parseInt(input.value, 10) || 0);
+        const globalPriority = Number(input.dataset.globalPriority) || 0;
+        if (priority === globalPriority) delete priorityOverrides[input.dataset.subscriptionUrl];
+        else priorityOverrides[input.dataset.subscriptionUrl] = priority;
+      });
+      document.querySelectorAll('#projectSubscriptionCheckboxes input[data-node-priority]').forEach(input => {
+        const priority = Math.max(0, Number.parseInt(input.value, 10) || 0);
+        const globalPriority = Number(input.dataset.globalPriority) || 0;
+        if (priority === globalPriority) delete nodePriorityOverrides[input.dataset.nodeId];
+        else nodePriorityOverrides[input.dataset.nodeId] = priority;
+      });
       return {
         mode: document.getElementById('projectMode').value,
         external_ip: document.getElementById('projectExternalIP').value.trim(),
@@ -3618,6 +3663,8 @@
         subscription_refresh: schedules.subscription_refresh,
         selected_subscriptions: selectedSubscriptions,
         excluded_subscriptions: excludedSubscriptions,
+        subscription_priority_overrides: priorityOverrides,
+        node_priority_overrides: nodePriorityOverrides,
         excluded_nodes: [...excludedNodes]
       };
     }
@@ -3722,6 +3769,8 @@
       projectNonSubscriptionNodeIDs = [];
       const selected = settings?.selected_subscriptions || [];
       const excluded = settings?.excluded_subscriptions || [];
+      const priorityOverrides = settings?.subscription_priority_overrides || {};
+      const nodePriorityOverrides = settings?.node_priority_overrides || {};
       const hint = document.getElementById('projectSubscriptionsHint');
       let subscriptions = [];
       try {
@@ -3730,12 +3779,16 @@
         const data = await res.json();
         subscriptions = (data.global_items || data.items || []).map(item => ({
           url: item.url,
-          name: item.name || item.url
+          name: item.name || item.url,
+          priority: Number(item.priority) || 0
         }));
-        hint.textContent = subscriptions.length ? '勾选此项目使用的订阅。在项目内添加的新订阅会自动关联。' : '暂无可选订阅。';
+        hint.textContent = '勾选此项目使用的订阅和节点。可在每行调整项目优先级，等于来源默认值时会跟随来源设置。';
       } catch {
         // Preserve this form's saved membership when editing from another project.
-        subscriptions = [...new Set([...selected, ...excluded])].map(url => ({url, name: url}));
+        subscriptions = [...new Set([...selected, ...excluded])].map(url => ({
+          url, name: url, priority: 0,
+          projectPriority: Number(priorityOverrides[url]) || 0
+        }));
         hint.textContent = subscriptions.length ? '订阅目录暂时无法读取，当前显示此项目已保存的订阅。' : '订阅目录暂时无法读取。';
       }
       const selectedMap = {};
@@ -3755,27 +3808,34 @@
       }
       projectNonSubscriptionNodeIDs = manualNodes.map(node => node.id);
 
-      const row = ({kind, value, name, link, checked}) => {
+      const row = ({kind, value, name, link, checked, priority = 0, globalPriority = priority}) => {
         const full = link && link !== name ? `${name}\n${link}` : name;
-        return `<label class="checkbox-row source-choice" title="${escapeHtml(full)}" data-kind="${kind}" data-search="${escapeHtml((name + '\n' + link).toLowerCase())}">
-          <input type="checkbox" data-kind="${kind}" value="${escapeHtml(value)}" ${checked ? 'checked' : ''} />
+        return `<div class="checkbox-row source-choice" title="${escapeHtml(full)}" data-kind="${kind}" data-search="${escapeHtml((name + '\n' + link).toLowerCase())}">
+          <label class="source-choice-checkbox">
+            <input type="checkbox" data-kind="${kind}" value="${escapeHtml(value)}" ${checked ? 'checked' : ''} />
           <span class="source-choice-text">
             <span class="source-choice-kind">${kind === 'subscription' ? '订阅' : '节点'}</span>
             <span class="source-choice-name">${escapeHtml(name)}</span>
             <span class="source-choice-link">${link && link !== name ? escapeHtml(link) : ''}</span>
           </span>
-        </label>`;
+          </label>
+          ${kind === 'subscription' ? `<label class="source-choice-priority" title="项目订阅优先级覆盖；设为来源默认值时跟随订阅设置">优先级<input type="number" class="setting-input" data-subscription-priority data-subscription-url="${escapeHtml(value)}" data-global-priority="${globalPriority}" aria-label="${escapeHtml(name)} 项目订阅优先级" min="0" step="1" value="${priority}" /></label>` : ''}
+          ${kind === 'node' ? `<label class="source-choice-priority" title="项目节点优先级覆盖；设为节点默认值时跟随节点设置">优先级<input type="number" class="setting-input" data-node-priority data-node-id="${escapeHtml(value)}" data-global-priority="${globalPriority}" aria-label="${escapeHtml(name)} 项目节点优先级" min="0" step="1" value="${priority}" /></label>` : ''}
+        </div>`;
       };
       // 新建项目默认一个都不选；编辑项目按已保存的配置还原（旧配置中空的订阅选择表示全部使用）。
       const isNew = !editingProjectID;
       grid.innerHTML = [
-        ...subscriptions.map(({url, name}) => row({
+        ...subscriptions.map(({url, name, priority: globalPriority, projectPriority}) => row({
           kind: 'subscription', value: url, name, link: url,
-          checked: !isNew && !excludedMap[url] && (selected.length === 0 || selectedMap[url])
+          checked: !isNew && !excludedMap[url] && (selected.length === 0 || selectedMap[url]),
+          globalPriority, priority: projectPriority ?? (Object.hasOwn(priorityOverrides, url) ? priorityOverrides[url] : globalPriority)
         })),
         ...manualNodes.map(node => row({
           kind: 'node', value: node.id, name: node.name || node.tag || node.id, link: node.uri || node.url || '',
-          checked: !isNew && !projectExcludedNodeIDs.has(node.id)
+          checked: !isNew && !projectExcludedNodeIDs.has(node.id),
+          globalPriority: Number(node.effective_priority ?? node.priority) || 0,
+          priority: Object.hasOwn(nodePriorityOverrides, node.id) ? nodePriorityOverrides[node.id] : (Number(node.effective_priority ?? node.priority) || 0)
         }))
       ].join('');
       if (!subscriptions.length && !manualNodes.length) hint.textContent = '暂无可选订阅或节点。';
@@ -4998,9 +5058,9 @@
     // 来源的人类可读描述，只用于名称的悬停提示（列表里不额外占位）。
     function nodeSourceLabel(n) {
       const source = String(n.source || '');
-      if (source === 'subscription') return `订阅「${nodeSourceKey(n)}」`;
+      if (source === 'subscription') return nodeSourceKey(n);
       if (source === 'nodes_file') return '节点文件';
-      if (source === 'inline') return '配置内联';
+      if (source === 'inline') return '手动添加';
       return '';
     }
 
@@ -5112,6 +5172,10 @@
         nodes = nodes.slice().sort((a, b) => compareTrafficUsage(a.usage, b.usage, direction));
       } else if (sort.startsWith('success_') || sort.startsWith('score_')) {
         nodes = nodes.slice().sort((a, b) => compareNodeSuccess(a, b, sort));
+      } else if (sort.startsWith('priority_')) {
+        const direction = sort.endsWith('_asc') ? 1 : -1;
+        nodes = nodes.slice().sort((a, b) => direction * ((Number(a.priority) || 0) - (Number(b.priority) || 0))
+          || String(a.name || a.tag || '').localeCompare(String(b.name || b.tag || ''), 'zh-CN', {numeric: true, sensitivity: 'base'}));
       }
       renderNodes(nodes);
     }
@@ -5119,7 +5183,8 @@
     let nodeActionsContext = null;
 
     function nodeMenuActions(node) {
-      const actions = [{id: 'trace', label: 'Trace · 出口信息', title: '重新获取出口 IP / 地区', run: () => traceNode(node.tag)}];
+      const tracing = tracingNodeTags.has(node.tag);
+      const actions = [{id: 'trace', label: tracing ? '获取中' : '获取IP信息', disabled: tracing, title: '重新获取出口 IP / 地区', run: () => traceNode(node.tag)}];
       if (isSharedCatalogMode()) return actions;
       const healthy = node.initial_check_done && node.available && !node.blacklisted && !node.quarantined;
       const fixed = stickyNodeTag === node.tag;
@@ -5236,9 +5301,6 @@
       }
       document.getElementById('emptyState').style.display='none';
       tbody.innerHTML = visible.map(n => {
-        const entryPortBadges = (entryExitPortsByTag.get(n.tag) || [])
-          .map(port => `<span class="entry-port-badge" title="入口 ${escapeHtml(port)} 当前出口">${escapeHtml(port)}</span>`)
-          .join('');
         let badge = '', statusText = '', statusTitle = '';
         if (n.quarantined) {
           badge = 'badge-warning';
@@ -5273,9 +5335,31 @@
         const nodeDisplayName = n.name || n.tag;
         // 来源不单独占位，只在名称的悬停提示里体现。
         const nodeSourceText = nodeSourceLabel(n);
-        const nodeNameTitle = nodeSourceText
-          ? `${nodeDisplayName}\n来源：${nodeSourceText}`
-          : nodeDisplayName;
+        const entryPorts = entryExitPortsByTag.get(n.tag) || [];
+        // 根据出口端口类型为节点名称着色
+        // 粘性端口 → 金色；代理入口端口 → 墨绿；其余有出口端口 → 深蓝；无出口 → 默认色
+        let nodeNameColor = '';
+        if (entryPorts.length && !isSharedCatalogMode()) {
+          const proj = projectsCache.find(p => p.id === currentProjectID) || null;
+          if (proj) {
+            const stickyPort   = String(proj.settings?.sticky?.port || '');
+            const listenerPort = String(proj.listener_port || '');
+            const isStickyPort   = stickyPort   && entryPorts.some(p => String(p) === stickyPort);
+            const isListenerPort = listenerPort && entryPorts.some(p => String(p) === listenerPort && String(p) !== stickyPort);
+            if (isStickyPort)        nodeNameColor = '#b8860b'; // 金色
+            else if (isListenerPort) nodeNameColor = '#2e7d5e'; // 墨绿
+          }
+        }
+
+        const nodeNameTitle = [
+          `名称：${nodeDisplayName}`,
+          `标识：${n.tag}`,
+          nodeSourceText ? `来源：${nodeSourceText}` : '',
+          isSharedCatalogMode() ? '' : `优先级：${Number(n.priority) || 0}`,
+          entryPorts.length ? `当前作为端口 ${entryPorts.join('、')} 的出口` : '',
+          n.route_fingerprint ? `前置：${n.upstream_name || '手动前置代理'}` : '',
+          !n.route_fingerprint && n.project_probe ? '按项目链路探测：全部成功才标为可用，延迟显示最大值' : ''
+        ].filter(Boolean).join('\n');
 
         const checked = selectedNodeTags.has(String(n.tag)) ? ' checked' : '';
         // 出口位置由 Trace 单独负责，缺失或失败时用悬停提示说明原因。
@@ -5291,12 +5375,7 @@
           <td class="tt-mono" title="${escapeHtml(locationTitle)}">${escapeHtml(formatRegion(n))}</td>
           <td class="tt-mono" title="${escapeHtml(locationTitle)}">${escapeHtml(n.ip || '-')}</td>
           <td>
-            <div class="node-name-line">
-              <div class="cell-trunc" style="font-weight: 500" title="${escapeHtml(nodeNameTitle)}">${escapeHtml(nodeDisplayName)}</div>
-              ${entryPortBadges ? `<span class="entry-port-badges">${entryPortBadges}</span>` : ''}
-            </div>
-            <div class="cell-trunc" style="font-size: 11px; color: var(--text-muted)" title="${escapeHtml(n.tag)}">${escapeHtml(n.tag)}</div>
-            ${n.route_fingerprint ? `<div class="upstream-hint">前置：${escapeHtml(n.upstream_name || '手动前置代理')}</div>` : n.project_probe ? '<div class="upstream-hint" title="存在前置配置时按各适用项目链路探测；全部成功才标为可用，延迟显示最大值">按项目链路探测</div>' : ''}
+            <div class="cell-trunc" style="font-weight: 500${nodeNameColor ? `;color:${nodeNameColor}` : ''}" title="${escapeHtml(nodeNameTitle)}">${escapeHtml(nodeDisplayName)}</div>
           </td>
           <td class="tt-mono">${n.port || '-'}</td>
           <td>${renderNodeLatency(n)}</td>
@@ -5305,7 +5384,7 @@
           <td class="tt-mono" style="white-space:nowrap" title="${escapeHtml(formatDateTime(n.last_probed_at))}">${escapeHtml(formatDateTime(n.last_probed_at))}</td>
           <td class="node-actions">
             <div class="node-action-buttons">
-              <button type="button" class="btn btn-sm" onclick="probeNode('${escapeAttrJs(n.tag)}')">探测</button>
+              <button type="button" class="btn btn-sm" onclick="probeNode('${escapeAttrJs(n.tag)}')"${probingNodeTags.has(n.tag) ? ' disabled aria-busy="true"' : ''}>${probingNodeTags.has(n.tag) ? '探测中' : '探测'}</button>
               ${isSharedCatalogMode() ? '' : (n.blacklisted || n.quarantined)
                 ? `<button type="button" class="btn btn-sm btn-primary" onclick="releaseNode('${escapeAttrJs(n.tag)}')" title="解除定时或永久拉黑">解封</button>`
                 : `<button type="button" class="btn btn-sm btn-danger" onclick="blacklistNode('${escapeAttrJs(n.tag)}')">拉黑</button>`}
@@ -5321,7 +5400,19 @@
       syncNodeActionsMenu();
     }
 
+    // 进行中的探测 / 获取IP信息，按节点 tag 记录；表格每次重绘都据此保持按钮禁用。
+    const probingNodeTags = new Set();
+    const tracingNodeTags = new Set();
+
+    function rerenderNodeBusyState() {
+      applyNodeFilters();
+      syncNodeActionsMenu();
+    }
+
     async function probeNode(tag) {
+      if (probingNodeTags.has(tag)) return;
+      probingNodeTags.add(tag);
+      rerenderNodeBusyState();
       showToast('探测中...');
       const partialRefreshTimer = setInterval(() => refresh(), 2000);
       try {
@@ -5343,13 +5434,18 @@
       } catch(e) { showToast(e.message, 'error'); }
       finally {
         clearInterval(partialRefreshTimer);
+        probingNodeTags.delete(tag);
+        rerenderNodeBusyState();
         refresh();
       }
     }
 
     // 只重新获取出口 IP / 地区：不跑 generate_204，也不影响状态与延迟。
     async function traceNode(tag) {
-      showToast('正在获取出口位置...');
+      if (tracingNodeTags.has(tag)) return;
+      tracingNodeTags.add(tag);
+      rerenderNodeBusyState();
+      showToast('获取中...');
       const partialRefreshTimer = setInterval(() => refresh(), 2000);
       try {
         const r = await fetch(globalScopePath('/api/nodes/'+encodeURIComponent(tag)+'/trace'), {method:'POST'});
@@ -5361,6 +5457,8 @@
       } catch(e) { showToast(e.message, 'error'); }
       finally {
         clearInterval(partialRefreshTimer);
+        tracingNodeTags.delete(tag);
+        rerenderNodeBusyState();
         refresh();
       }
     }
@@ -6013,10 +6111,12 @@
       const sort = document.getElementById('subscriptionSort')?.value || 'default';
       const knownStatuses = ['active', 'disabled', 'expired', 'quota_exhausted', 'error'];
       const globalView = !currentProjectID;
+      const currentProject = projectsCache.find(p => p.id === currentProjectID) || null;
       const projectsHeader = document.getElementById('subscriptionProjectsHeader');
       tbody.closest('table').classList.toggle('global-subscriptions', globalView);
       if (projectsHeader) projectsHeader.style.display = globalView ? '' : 'none';
       document.getElementById('subscriptionNextRefreshHeader').hidden = !globalView;
+      document.getElementById('subscriptionPriorityHeader').hidden = globalView;
       const usageHeader = document.getElementById('subscriptionUsageHeader');
       if (usageHeader) usageHeader.title = globalView
         ? '所有项目使用该订阅累计产生的流量，包含已停止项目'
@@ -6038,6 +6138,9 @@
           }
           if (field === 'usage') {
             return compareTrafficUsage(a.item.usage, b.item.usage, direction) || a.index - b.index;
+          }
+          if (field === 'priority') {
+            return direction * ((Number(a.item.priority) || 0) - (Number(b.item.priority) || 0)) || a.index - b.index;
           }
           const key = field === 'expires' ? 'expires_at' : 'last_refresh';
           const aValue = subscriptionSortTime(a.item[key]);
@@ -6064,7 +6167,7 @@
         const globalHint = '该订阅已在全局关闭，请先在全局视图开启';
         const enableBlocked = !item.enabled && (blocked || globalDisabled);
         const enableHint = blockHint || (globalDisabled ? globalHint : '');
-        const modifyLabel = globalView ? '编辑' : '全局编辑';
+        const modifyLabel = '编辑';
         // The toggle follows the current view: the global view closes the
         // subscription for every project, a project view only for itself.
         const toggleLabel = `${globalView ? '全局' : ''}${item.enabled ? '关闭' : '开启'}`;
@@ -6090,6 +6193,7 @@
           <td><input type="checkbox" class="subscription-checkbox" data-url="${escapeHtml(item.url)}" onchange="updateSubscriptionSelection()"${checked} /></td>
           <td><span class="badge ${badge}" title="${escapeHtml(statusTitle)}">${label}</span>${channelBadge}</td>
           <td class="subscription-source"><div class="subscription-name" title="${escapeHtml(item.name || item.url)}">${escapeHtml(item.name || item.url)}</div><div class="subscription-url tt-mono" style="font-size:11px;color:var(--text-muted)" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>${item.upstream_summary ? `<div class="upstream-hint" title="${escapeHtml(item.upstream_summary)}">前置：${escapeHtml(item.upstream_summary)}</div>` : ''}</td>
+          ${globalView ? '' : `<td class="tt-mono">${projectSubscriptionPriority(currentProject, item.url)}</td>`}
           ${globalView ? `<td class="subscription-projects"><div class="cell-trunc" style="max-width:220px" title="${escapeHtml(usedByText)}">${escapeHtml(usedByText)}</div></td>` : ''}
           <td class="tt-mono">${renderSubscriptionNodeCount(item)}</td>
           <td><div class="tt-mono">${traffic}</div><div style="font-size:11px;color:var(--text-muted)">${remaining}</div></td>
@@ -6139,6 +6243,11 @@
       const item = subscriptionsCache.find(item => item.url === rawURL);
       document.getElementById('subscriptionAutoUpdate').checked = Boolean(item?.auto_update);
       document.getElementById('subscriptionUpdateInterval').value = subscriptionUpdateInterval(item?.refresh_interval);
+      const priorityBox = document.getElementById('subscriptionPriorityInline');
+      priorityBox.hidden = isEdit && !currentProjectID;
+      // 项目中编辑：默认显示当前项目的订阅优先级；添加订阅默认 0。
+      const currentProject = projectsCache.find(project => project.id === currentProjectID);
+      document.getElementById('subscriptionPriority').value = String(isEdit && currentProject ? projectSubscriptionPriority(currentProject, rawURL) : 0);
       toggleSubscriptionUpdateInterval();
 
       const section = document.getElementById('subscriptionProjectSection');
@@ -6190,9 +6299,11 @@
       const projects = selectableProjects();
       // 已关联该订阅的项目（可能包含未启动、因而不在选择框里的项目）
       const used = new Set(projectIdsUsedBySubscription(rawURL));
+      const showPriority = !currentProjectID && Boolean(rawURL);
       grid.innerHTML = projects.map(project => {
         const current = project.id === currentProjectID;
-        return sourceProjectOption(project, current || used.has(project.id), '', current);
+        const suffix = showPriority ? `-${projectSubscriptionPriority(project, rawURL)}` : '';
+        return sourceProjectOption(project, current || used.has(project.id), suffix, current);
       }).join('');
       filterSourceProjects('subscription');
       updateSubscriptionProjectSummary();
@@ -6250,6 +6361,10 @@
         refresh_interval: autoUpdate ? (document.getElementById('subscriptionUpdateInterval').value.trim() || '24h') : subscriptionUpdateInterval(previous?.refresh_interval),
         scope: 'global'
       };
+      const priorityBox = document.getElementById('subscriptionPriorityInline');
+      if (!priorityBox.hidden) {
+        payload.priority = Math.max(0, Number.parseInt(document.getElementById('subscriptionPriority').value, 10) || 0);
+      }
 
       if (upstreamDraft) payload.upstream = upstreamDraft;
       // 获取选中的项目列表
@@ -6265,8 +6380,8 @@
       );
       try {
         const sameMembership = !payload.projects || sameProjectSelection(payload.projects, projectIdsUsedBySubscription(originalURL));
-        const sameSchedule = previous && Boolean(previous.auto_update) === payload.auto_update && subscriptionUpdateInterval(previous.refresh_interval) === payload.refresh_interval;
-        if (originalURL === url && sameMembership && sameSchedule) {
+        const sameSettings = previous && Boolean(previous.auto_update) === payload.auto_update && subscriptionUpdateInterval(previous.refresh_interval) === payload.refresh_interval && payload.priority === undefined;
+        if (originalURL === url && sameMembership && sameSettings) {
           if (upstreamDraft) await saveEditedUpstream({...upstreamDraft, kind:'subscription', subscription_url:url});
           closeSourceDialog('subscriptionModalOverlay');
           if (upstreamDraft) {
@@ -6527,6 +6642,8 @@
       const tbody = document.getElementById('configNodesTableBody');
       const empty = document.getElementById('configNodesEmptyState');
       if (!tbody || !empty) return;
+      const configPriorityHeader = document.getElementById('configNodesPriorityHeader');
+      if (configPriorityHeader) configPriorityHeader.hidden = !currentProjectID;
       const subscriptionFilter = document.getElementById('configNodeSubscriptionFilter')?.value || 'all';
       const statusFilter = document.getElementById('configNodeStatusFilter')?.value || 'all';
       const query = (document.getElementById('configNodeSearch')?.value || '').trim().toLowerCase();
@@ -6545,10 +6662,15 @@
           return true;
         });
       if (sort !== 'default') {
-        const direction = sort === 'asc' ? 1 : -1;
-        nodes.sort((a, b) => direction * String(a.node.name || '').localeCompare(
-          String(b.node.name || ''), 'zh-CN', {numeric:true, sensitivity:'base'}
-        ) || a.index - b.index);
+        if (sort.startsWith('priority_')) {
+          const direction = sort.endsWith('_asc') ? 1 : -1;
+          nodes.sort((a, b) => direction * ((Number(a.node.effective_priority ?? a.node.priority) || 0) - (Number(b.node.effective_priority ?? b.node.priority) || 0)) || a.index - b.index);
+        } else {
+          const direction = sort === 'asc' ? 1 : -1;
+          nodes.sort((a, b) => direction * String(a.node.name || '').localeCompare(
+            String(b.node.name || ''), 'zh-CN', {numeric:true, sensitivity:'base'}
+          ) || a.index - b.index);
+        }
       }
       const filteredNodes = nodes.map(item => item.node);
       const paging = paginateTableItems('configNodes', filteredNodes);
@@ -6560,6 +6682,7 @@
             <td><strong class="cell-trunc" style="display:inline-block;vertical-align:bottom" title="${escapeHtml(n.name)}">${escapeHtml(n.name)}</strong>${n.upstream_summary ? `<div class="upstream-hint">前置：${escapeHtml(n.upstream_summary)}</div>` : ''}</td>
             <td class="tt-mono cell-trunc cell-trunc-uri" title="${escapeHtml(n.uri)}">${escapeHtml(n.uri)}</td>
             <td>${renderConfigNodeSource(n)}</td>
+            ${currentProjectID ? `<td class="tt-mono">${Number(n.effective_priority ?? n.priority) || 0}</td>` : ''}
             <td>${renderConfigNodeStatus(n.status)}</td>
             <td>
               <button class="btn btn-sm" onclick="showEditNodeModal('${escapeAttrJs(n.name)}')">编辑</button>
@@ -6678,6 +6801,28 @@
       return !document.getElementById('nodeImportFields').hidden;
     }
 
+    // 恢复为来源默认值：订阅节点取订阅优先级，手动节点取添加时设置的优先级。
+    function restoreNodePriority() {
+      const button = document.getElementById('nodePriorityInheritRow');
+      document.getElementById('nodePriority').value = button.dataset.defaultPriority || '0';
+      document.getElementById('nodePriorityInherit').checked = button.dataset.override === '1';
+    }
+
+    // 项目在 settings 中带有自己的覆盖值；全局订阅优先级恒为 0。
+    function projectSubscriptionPriority(project, url) {
+      const overrides = project?.settings?.subscription_priority_overrides || {};
+      return Object.hasOwn(overrides, url) ? Math.max(0, Number(overrides[url]) || 0) : 0;
+    }
+
+    function projectNodePriority(project, node) {
+      const overrides = project?.settings?.node_priority_overrides || {};
+      if (Object.hasOwn(overrides, node.id)) return Math.max(0, Number(overrides[node.id]) || 0);
+      if (node.subscription_url) return projectSubscriptionPriority(project, node.subscription_url);
+      return Math.max(0, Number(node.priority) || 0);
+    }
+
+    let editingConfigNode = null;
+
     function setNodeModalMode(mode) {
       const isImport = mode === 'import';
       document.getElementById('nodeSingleFields').hidden = isImport;
@@ -6723,9 +6868,11 @@
       const projects = nodeProjectPickerProjects();
       const defaults = currentProjectID ? [currentProjectID] : [];
       const chosen = new Set((Array.isArray(selectedIDs) ? selectedIDs : defaults).map(value => String(value)));
+      const showPriority = !currentProjectID && isEditMode && editingConfigNode;
       grid.innerHTML = projects.map(project => {
         const current = project.id === currentProjectID;
-        return sourceProjectOption(project, current || chosen.has(String(project.id)), '', current);
+        const suffix = showPriority ? `-${projectNodePriority(project, editingConfigNode)}` : '';
+        return sourceProjectOption(project, current || chosen.has(String(project.id)), suffix, current);
       }).join('');
       filterSourceProjects('node');
       updateNodeProjectSummary();
@@ -6767,6 +6914,11 @@
       const total = updateSourceProjectCount('node');
       document.getElementById('nodeProjectHint').textContent = !total ? '暂无项目，节点将保存在全局目录。'
         : isEditMode ? '取消勾选会从该项目移除节点。' : '至少选择一个项目。';
+      // 添加节点：勾选了项目才显示优先级，且作用于勾选的项目，无恢复按钮。
+      if (!isEditMode) {
+        document.getElementById('nodePriorityField').hidden = selectedNodeProjectIDs().length === 0;
+        document.getElementById('nodePriorityInheritRow').hidden = true;
+      }
       refreshUpstreamProjects('nodeUpstreamEditor');
     }
 
@@ -6796,11 +6948,24 @@
       isEditMode=false;
       editingNodeProjectIDs = null;
       editingNodeShared = false;
+      editingNodeSource = 'inline';
       document.getElementById('nodeModalTitle').textContent='添加节点';
       document.getElementById('nodeModeSwitch').hidden = false;
       document.getElementById('nodeFromSubscription').hidden = false;
       document.getElementById('nodeName').value='';
       document.getElementById('nodeUri').value='';
+      const nodePriority = document.getElementById('nodePriority');
+      nodePriority.value = '0';
+      nodePriority.defaultValue = '0';
+      nodePriority.disabled = false;
+      document.getElementById('nodePriorityInheritRow').hidden = true;
+      document.getElementById('nodePriorityInheritRow').textContent = '继承上级优先级';
+      document.getElementById('nodePriorityInheritRow').dataset.inheritLabel = '继承上级优先级';
+      document.getElementById('nodePriorityInherit').checked = false;
+      document.getElementById('nodePriorityInherit').defaultChecked = false;
+      document.getElementById('nodePriorityHint').textContent = currentProjectID
+        ? '手动添加或批量导入的节点默认优先级为 0。可在选择的项目中应用优先级。'
+        : '新增节点可设置优先级并应用到选择的项目。全局已存在节点只读。';
       document.getElementById('nodeEditName').value='';
       document.getElementById('nodeImportFile').value='';
       document.getElementById('nodeImportContent').value='';
@@ -6821,14 +6986,15 @@
       let source = n.source;
       let projectIDs = [];
       let shared = false;
+      let nodeData = {};
       try {
         const response = await fetch(globalScopePath('/api/nodes/config/' + encodeURIComponent(name)));
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || '加载节点项目范围失败');
-        shared = Boolean(data.shared);
-        inherited = data.subscription_upstreams || {};
-        source = data.node?.source || source;
-        projectIDs = Array.isArray(data.project_ids) ? data.project_ids : [];
+        nodeData = await response.json();
+        if (!response.ok) throw new Error(nodeData.error || '加载节点项目范围失败');
+        shared = Boolean(nodeData.shared);
+        inherited = nodeData.subscription_upstreams || {};
+        source = nodeData.node?.source || source;
+        projectIDs = Array.isArray(nodeData.project_ids) ? nodeData.project_ids : [];
       } catch (error) {
         if (token === nodeModalToken) showToast(error.message || '加载节点项目范围失败', 'error');
         return;
@@ -6837,6 +7003,7 @@
       isEditMode = true;
       editingNodeShared = shared;
       editingNodeProjectIDs = projectIDs;
+      editingNodeSource = source || 'inline';
       document.getElementById('nodeProjectSearch').value = '';
       document.getElementById('nodeProjectCheckboxes').innerHTML = '';
       document.getElementById('nodeModalTitle').textContent = '编辑节点';
@@ -6846,6 +7013,24 @@
       document.getElementById('nodeName').value = n.name;
       document.getElementById('nodeUri').defaultValue = n.uri;
       document.getElementById('nodeUri').value = n.uri;
+      const nodePriority = document.getElementById('nodePriority');
+      const nodePriorityInheritRow = document.getElementById('nodePriorityInheritRow');
+      const nodePriorityInherit = document.getElementById('nodePriorityInherit');
+      editingConfigNode = n;
+      const usesPriorityOverride = Boolean(scope) && (editingNodeSource === 'subscription' || shared);
+      // 全局视图不显示优先级输入，优先级体现在「项目可用范围」的 项目-优先级 中。
+      document.getElementById('nodePriorityField').hidden = !scope;
+      nodePriorityInheritRow.hidden = !scope;
+      nodePriorityInheritRow.dataset.override = usesPriorityOverride ? '1' : '0';
+      nodePriorityInheritRow.dataset.defaultPriority = String(Math.max(0, Number(nodeData.inherited_priority) || 0));
+      nodePriorityInherit.checked = usesPriorityOverride && nodeData.node_priority_override_set !== true;
+      nodePriorityInherit.defaultChecked = nodePriorityInherit.checked;
+      nodePriority.value = String(Math.max(0, Number(nodePriorityInherit.checked ? nodeData.inherited_priority : nodeData.effective_priority) || 0));
+      nodePriority.defaultValue = nodePriority.value;
+      nodePriority.disabled = !scope;
+      document.getElementById('nodePriorityHint').textContent = editingNodeSource === 'subscription'
+        ? '默认显示订阅优先级；修改后即为该节点在本项目的优先级。'
+        : '默认显示手动添加时设置的优先级；修改后即为该节点在本项目的优先级。';
       document.getElementById('nodeEditName').value = n.name;
       setNodeModalMode('single');
       mountUpstreamEditor(document.getElementById('nodeUpstreamHost'), 'nodeUpstreamEditor', {
@@ -6889,11 +7074,28 @@
       const requiresProject = projects.length > 0 && scopeEditable;
       const projectIDs = requiresProject ? selectedNodeProjectIDs() : [];
       const p = { name: document.getElementById('nodeName').value, uri: document.getElementById('nodeUri').value };
+      const inheritRow = document.getElementById('nodePriorityInheritRow');
+      const usesOverride = isEditMode && !inheritRow.hidden && inheritRow.dataset.override === '1';
+      const inheritPriority = usesOverride && document.getElementById('nodePriorityInherit').checked;
+      if (!isEditMode || (editingNodeSource === 'inline' && !inheritRow.hidden && !usesOverride)) {
+        p.priority = Math.max(0, Number.parseInt(document.getElementById('nodePriority').value, 10) || 0);
+      }
+      if (usesOverride) {
+        p.inherit_priority = inheritPriority;
+        if (!inheritPriority) {
+          p.priority = Math.max(0, Number.parseInt(document.getElementById('nodePriority').value, 10) || 0);
+        }
+      }
       if (requiresProject) p.project_ids = projectIDs;
       try {
         const draft = changedUpstreamDraft('nodeUpstreamEditor');
         if (isEditMode) {
-          const sameNode = p.name === document.getElementById('nodeName').defaultValue && p.uri === document.getElementById('nodeUri').defaultValue;
+          const priorityChanged = usesOverride
+            ? inheritPriority !== document.getElementById('nodePriorityInherit').defaultChecked ||
+              (!inheritPriority && p.priority !== (Number(document.getElementById('nodePriority').defaultValue) || 0))
+            : editingNodeSource === 'inline' && p.priority !== (Number(document.getElementById('nodePriority').defaultValue) || 0);
+          const sameNode = p.name === document.getElementById('nodeName').defaultValue &&
+            p.uri === document.getElementById('nodeUri').defaultValue && !priorityChanged;
           if (sameNode && (!requiresProject || sameProjectSelection(projectIDs, editingNodeProjectIDs))) {
             if (draft) {
               const state = upstreamEditors.get('nodeUpstreamEditor');
@@ -6918,6 +7120,8 @@
         const reloadError = data.reload_error || data.shared_reload_error;
         if (reloadError) showToast(`节点已保存，但自动重载失败：${reloadError}`, 'error');
         else if (data.scope_warning) showToast(`节点已保存，但${data.scope_warning}`, 'error');
+        else if (data.priority_warning) showToast(`节点已保存，但${data.priority_warning}`, 'error');
+        else if (data.project_priority_warning) showToast(`节点已保存，但${data.project_priority_warning}`, 'error');
         else showToast(data.message || '节点已保存并生效');
         await loadConfigNodes();
         refresh();
@@ -6955,6 +7159,8 @@
         selected.forEach(node => selectedConfigNodeIDs.delete(node.id));
         const reloadError = data.reload_error || data.shared_reload_error;
         if (reloadError) showToast(`${data.message || '节点已删除'}：${reloadError}`, 'error');
+        else if (data.priority_warning) showToast(`节点已删除，但${data.priority_warning}`, 'error');
+        else if (data.project_priority_warning) showToast(`节点已删除，但${data.project_priority_warning}`, 'error');
         else showToast(data.message || `已删除 ${data.deleted_count || names.length} 个节点`);
         await loadConfigNodes();
         refresh();
@@ -6977,6 +7183,7 @@
 		const d = await r.json();
 		if(r.ok) {
 		  if(d.reload_error) showToast(`节点已删除，但自动重载失败：${d.reload_error}`, 'error');
+		  else if(d.priority_warning || d.project_priority_warning) showToast(`节点已删除，但${d.priority_warning || d.project_priority_warning}`, 'error');
 		  else showToast(d.message || '节点已删除并生效');
 		  await loadConfigNodes();
 		  refresh();
@@ -7081,7 +7288,12 @@
         showToast('请至少选择一个项目', 'error');
         return;
       }
-      const payload = {content, filename: file ? file.name : '', summary_only: true};
+      const payload = {
+        content,
+        filename: file ? file.name : '',
+        summary_only: true,
+        priority: Math.max(0, Number.parseInt(document.getElementById('nodePriority').value, 10) || 0)
+      };
       if (projects.length) payload.project_ids = projectIDs;
       try {
         const draft = changedUpstreamDraft('nodeUpstreamEditor');
@@ -7162,7 +7374,7 @@
         stats.basis === 'recent' ? `窗口上限：${metrics?.window_size || 64} 次拨号。` : '当前配置采用累计成功率。',
         fewSamples ? '不足 8 次拨号，样本较少。' : '',
         metrics?.stale ? `至少 30 分钟没有新拨号结果；历史记录按时间连续降权，有效样本数约 ${Number(metrics.effective_attempts).toFixed(1)}。` : '',
-        score !== null ? `调度分 ${score.toFixed(2)}：算法得分 × 100，不代表实际成功率。` : '',
+        score !== null ? `调度分 ${score.toFixed(2)}，含订阅优先级加分，不代表实际成功率。` : '',
         metrics?.scheduling_enabled ? '调度分按当前可用节点计算；连接数、探索、协议及重试可能影响最终选点。' : '当前入口未使用最高成功率调度。',
         node.recovering && !node.blacklisted ? '节点恢复中，最多 1 条连接；3 次成功后恢复常规容量。' : '',
         node.max_connections > 0 ? `连接占用：${node.active_connections || 0} / ${node.max_connections}（包含正在拨号）。` : '',

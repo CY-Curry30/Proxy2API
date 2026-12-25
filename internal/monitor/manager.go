@@ -53,6 +53,7 @@ type NodeInfo struct {
 	Tag              string `json:"tag"`
 	Name             string `json:"name"`
 	URI              string `json:"uri"`
+	Priority         int    `json:"priority,omitempty"`
 	Mode             string `json:"mode"`
 	ListenAddress    string `json:"listen_address,omitempty"`
 	Port             uint16 `json:"port,omitempty"`
@@ -1154,9 +1155,11 @@ func (m *Manager) refreshMissingLocation(ctx context.Context, e *entry, result P
 	}
 	e.mu.RLock()
 	missing := strings.TrimSpace(e.ip) == "" || strings.TrimSpace(e.region) == ""
-	trace := e.trace
+	// Mirror runTrace: project-probe nodes have no e.trace but can still trace
+	// through catalogProbe. Checking only e.trace skipped them forever.
+	canTrace := e.trace != nil || e.catalogProbe != nil
 	e.mu.RUnlock()
-	if !missing || trace == nil || ctx.Err() != nil {
+	if !missing || !canTrace || ctx.Err() != nil {
 		return result
 	}
 	location, _ := m.runTrace(ctx, e, true)
@@ -1300,6 +1303,20 @@ func (m *Manager) subscribeProbeEntry(e *entry) {
 			return
 		}
 		e.applyProbeResult(result, err, e.currentAvailabilityEpoch())
+		// Shared results carry health only. Without this, a monitor that mostly
+		// receives results from other projects (the shared catalog behind the
+		// global view) never looks up exit IP/region and shows Other / -.
+		if err == nil {
+			m.mu.RLock()
+			timeout := m.probeTimeout
+			m.mu.RUnlock()
+			if timeout <= 0 {
+				timeout = 10 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			m.refreshMissingLocation(ctx, e, result)
+		}
 	})
 	m.mu.Lock()
 	if current := m.nodes[tag]; current != e {

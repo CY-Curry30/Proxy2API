@@ -229,6 +229,7 @@ func SubscriptionInactiveReason(info SubscriptionInfo) string {
 type SubscriptionInfo struct {
 	AutoUpdate      bool      `json:"auto_update"`
 	RefreshInterval string    `json:"refresh_interval"`
+	Priority        int       `json:"priority"`
 	NextRefresh     time.Time `json:"next_refresh"`
 	UpstreamSummary string    `json:"upstream_summary,omitempty"`
 	ID              string    `json:"id"`
@@ -686,15 +687,18 @@ func (s *Server) setCurrentProjectNodesIncluded(nodes []config.NodeConfig, inclu
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	previous := append([]string(nil), s.cfgSrc.ExcludedNodes...)
+	previousPriorities := config.CloneNodePriorityOverrides(s.cfgSrc.NodePriorityOverrides)
 	for _, nodeID := range nodeIDs {
 		if included {
 			s.cfgSrc.ExcludedNodes = removeStringValue(s.cfgSrc.ExcludedNodes, nodeID)
 		} else {
 			s.cfgSrc.ExcludedNodes = appendUniqueString(s.cfgSrc.ExcludedNodes, nodeID)
+			delete(s.cfgSrc.NodePriorityOverrides, nodeID)
 		}
 	}
 	if err := s.cfgSrc.SaveSettings(); err != nil {
 		s.cfgSrc.ExcludedNodes = previous
+		s.cfgSrc.NodePriorityOverrides = previousPriorities
 		return fmt.Errorf("保存项目节点关联: %w", err)
 	}
 	return nil
@@ -3531,6 +3535,7 @@ func (s *Server) handleSubscriptionConfig(w http.ResponseWriter, r *http.Request
 type subscriptionMutationRequest struct {
 	AutoUpdate      *bool             `json:"auto_update,omitempty"`
 	RefreshInterval *string           `json:"refresh_interval,omitempty"`
+	Priority        *int              `json:"priority,omitempty"`
 	Upstream        *UpstreamMutation `json:"upstream,omitempty"`
 	URL             string            `json:"url"`
 	OriginalURL     string            `json:"original_url"`
@@ -3891,6 +3896,7 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 			setting := shared.SubscriptionUpdate(items[index].URL)
 			items[index].AutoUpdate = setting.Enabled
 			items[index].RefreshInterval = setting.Interval.String()
+			items[index].Priority = 0
 			if !setting.Enabled {
 				items[index].NextRefresh = time.Time{}
 			}
@@ -3972,6 +3978,7 @@ func (s *Server) subscriptionManagementPayload() map[string]any {
 			setting := shared.SubscriptionUpdate(rawURL)
 			item.AutoUpdate = setting.Enabled
 			item.RefreshInterval = setting.Interval.String()
+			item.Priority = 0
 			if !setting.Enabled {
 				item.NextRefresh = time.Time{}
 			}
@@ -4075,6 +4082,11 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		var schedule *config.SubscriptionUpdateConfig
 		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			if req.Priority != nil && globalScope && r.Method == http.MethodPut && !s.hasProjectScope() {
+				w.WriteHeader(http.StatusBadRequest)
+				writeJSON(w, map[string]any{"error": "全局订阅编辑不允许设置优先级，请在项目中编辑"})
+				return
+			}
 			sharedLock := s.sharedSourceLock()
 			sharedLock.RLock()
 			current := config.SubscriptionUpdateConfig{Interval: config.DefaultSubscriptionUpdateInterval}
@@ -4085,6 +4097,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			if shared := s.sharedSourceConfig(); shared != nil {
 				current = shared.SubscriptionUpdate(lookupURL)
 			}
+			current.Priority = 0
 			sharedLock.RUnlock()
 			if req.AutoUpdate != nil {
 				current.Enabled = *req.AutoUpdate
@@ -4097,6 +4110,13 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				current.Interval = parsed
+			}
+			if req.Priority != nil {
+				if *req.Priority < 0 {
+					w.WriteHeader(http.StatusBadRequest)
+					writeJSON(w, map[string]any{"error": "订阅优先级不能小于 0"})
+					return
+				}
 			}
 			schedule = &current
 		}
@@ -4340,6 +4360,17 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
+		var priorityErr error
+		if req.Priority != nil && s.projects != nil {
+			priorityProjects := []string(nil)
+			if req.Projects != nil {
+				priorityProjects = append(priorityProjects, (*req.Projects)...)
+			}
+			if len(priorityProjects) == 0 && s.hasProjectScope() {
+				priorityProjects = []string{s.projectID}
+			}
+			priorityErr = s.projects.ApplySharedSubscriptionPriority(req.URL, *req.Priority, priorityProjects)
+		}
 		result, refreshErr := s.refreshAfterSubscriptionSave(urls, enabled, interval, addedURL)
 		if addedURL != "" && s.hasProjectScope() {
 			// The project that received this request was restarted when its definitions changed.
@@ -4360,6 +4391,9 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		if result.SyncError != "" {
 			payload["sync_error"] = result.SyncError
+		}
+		if priorityErr != nil {
+			payload["priority_warning"] = priorityErr.Error()
 		}
 		writeJSON(w, payload)
 	default:
@@ -4506,12 +4540,14 @@ func (s *Server) handleManagedSubscriptionRefresh(w http.ResponseWriter, r *http
 
 // nodePayload is the JSON request body for node CRUD operations.
 type nodePayload struct {
-	Upstream *UpstreamMutation `json:"upstream,omitempty"`
-	Name     string            `json:"name"`
-	URI      string            `json:"uri"`
-	Port     uint16            `json:"port"`
-	Username string            `json:"username"`
-	Password string            `json:"password"`
+	Upstream        *UpstreamMutation `json:"upstream,omitempty"`
+	Name            string            `json:"name"`
+	URI             string            `json:"uri"`
+	Priority        *int              `json:"priority,omitempty"`
+	InheritPriority bool              `json:"inherit_priority,omitempty"`
+	Port            uint16            `json:"port"`
+	Username        string            `json:"username"`
+	Password        string            `json:"password"`
 	// ProjectIDs limits a newly created shared node to the selected projects.
 	// The WebUI always sends it when adding manually; omitted preserves the
 	// legacy behaviour (project scope joins the current project, global scope
@@ -4525,13 +4561,17 @@ type deleteNodesPayload struct {
 }
 
 func (p nodePayload) toConfig() config.NodeConfig {
-	return config.NodeConfig{
+	node := config.NodeConfig{
 		Name:     p.Name,
 		URI:      p.URI,
 		Port:     p.Port,
 		Username: p.Username,
 		Password: p.Password,
 	}
+	if p.Priority != nil {
+		node.Priority = *p.Priority
+	}
+	return node
 }
 
 // configNodeView adds display-only ownership metadata without exposing the
@@ -4539,6 +4579,7 @@ func (p nodePayload) toConfig() config.NodeConfig {
 type configNodeView struct {
 	UpstreamSummary string `json:"upstream_summary,omitempty"`
 	config.NodeConfig
+	EffectivePriority int `json:"effective_priority"`
 	// ID is the stable runtime identity used by project-level excluded_nodes.
 	// NodeConfig intentionally keeps StateKey internal, so expose this
 	// display-only value for the project editor instead of leaking runtime fields.
@@ -4548,6 +4589,149 @@ type configNodeView struct {
 	// the runtime monitor. Empty ("") means the node has not been probed yet.
 	// Possible values: "", "valid", "abnormal", "blacklisted", "quarantined".
 	Status string `json:"status,omitempty"`
+}
+
+func (s *Server) nodeSchedulingPriority(node config.NodeConfig, globalScope bool) int {
+	priority, _, _ := s.nodePriorityDetails(node, globalScope)
+	return priority
+}
+
+func (s *Server) nodePriorityDetails(node config.NodeConfig, globalScope bool) (effective, inherited int, overrideSet bool) {
+	if globalScope {
+		lock := s.sharedSourceLock()
+		if lock != nil {
+			lock.RLock()
+		}
+		if cfg := s.sharedSourceConfig(); cfg != nil {
+			effective = cfg.EffectiveNodePriority(node)
+			inherited = cfg.InheritedNodePriority(node)
+			_, overrideSet = cfg.NodePriorityOverride(node)
+		}
+		if lock != nil {
+			lock.RUnlock()
+		}
+		return effective, inherited, overrideSet
+	}
+
+	if s.cfgMu != nil {
+		s.cfgMu.RLock()
+	}
+	if cfg := s.cfgSrc; cfg != nil {
+		effective = cfg.EffectiveNodePriority(node)
+		inherited = cfg.InheritedNodePriority(node)
+		_, overrideSet = cfg.NodePriorityOverride(node)
+	}
+	if s.cfgMu != nil {
+		s.cfgMu.RUnlock()
+	}
+	return effective, inherited, overrideSet
+}
+
+func (s *Server) saveNodePriorityOverride(oldID, newID string, priority *int, inherit, globalScope bool) error {
+	if globalScope {
+		return errors.New("全局不能设置节点优先级，请在项目中编辑")
+	}
+	oldID = strings.TrimSpace(oldID)
+	newID = strings.TrimSpace(newID)
+	if oldID == "" {
+		oldID = newID
+	}
+	if newID == "" {
+		newID = oldID
+	}
+	if newID == "" {
+		return errors.New("节点缺少稳定标识")
+	}
+	if !inherit && priority == nil {
+		return errors.New("请指定节点优先级或选择继承")
+	}
+	if priority != nil && *priority < 0 {
+		return errors.New("节点优先级不能小于 0")
+	}
+
+	if globalScope {
+		lock := s.sharedSourceLock()
+		if lock != nil {
+			lock.Lock()
+			defer lock.Unlock()
+		}
+		cfg := s.sharedSourceConfig()
+		if cfg == nil {
+			return errors.New("共享节点配置未初始化")
+		}
+		previous := config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+		cfg.NodePriorityOverrides = config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+		delete(cfg.NodePriorityOverrides, oldID)
+		if inherit {
+			delete(cfg.NodePriorityOverrides, newID)
+		} else {
+			cfg.NodePriorityOverrides[newID] = *priority
+		}
+		if err := cfg.SaveSettings(); err != nil {
+			cfg.NodePriorityOverrides = previous
+			return fmt.Errorf("保存全局节点优先级失败: %w", err)
+		}
+		return nil
+	}
+
+	if s.cfgMu != nil {
+		s.cfgMu.Lock()
+		defer s.cfgMu.Unlock()
+	}
+	cfg := s.cfgSrc
+	if cfg == nil {
+		return errors.New("项目配置未初始化")
+	}
+	previous := config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+	cfg.NodePriorityOverrides = config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+	delete(cfg.NodePriorityOverrides, oldID)
+	if inherit {
+		delete(cfg.NodePriorityOverrides, newID)
+	} else {
+		cfg.NodePriorityOverrides[newID] = *priority
+	}
+	if err := cfg.SaveSettings(); err != nil {
+		cfg.NodePriorityOverrides = previous
+		return fmt.Errorf("保存项目节点优先级失败: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) rewriteGlobalNodePriorityOverrides(references map[string]string) error {
+	lock := s.sharedSourceLock()
+	if lock != nil {
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	cfg := s.sharedSourceConfig()
+	if cfg == nil {
+		return nil
+	}
+	updated := config.CloneNodePriorityOverrides(cfg.NodePriorityOverrides)
+	changed := false
+	for oldID, rawNewID := range references {
+		priority, exists := updated[oldID]
+		if !exists {
+			continue
+		}
+		delete(updated, oldID)
+		if newID := strings.TrimSpace(rawNewID); newID != "" {
+			if _, alreadySet := updated[newID]; !alreadySet {
+				updated[newID] = priority
+			}
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	previous := cfg.NodePriorityOverrides
+	cfg.NodePriorityOverrides = updated
+	if err := cfg.SaveSettings(); err != nil {
+		cfg.NodePriorityOverrides = previous
+		return fmt.Errorf("保存全局节点优先级覆盖失败: %w", err)
+	}
+	return nil
 }
 
 // nodeStatus constants describe the probe-derived state shown on the node
@@ -4662,14 +4846,17 @@ func (s *Server) snapshotNodeViews(nodes []Snapshot) []snapshotNodeView {
 	return views
 }
 
-func (s *Server) configNodeViews(nodes []config.NodeConfig) []configNodeView {
+func (s *Server) configNodeViews(nodes []config.NodeConfig, globalScope bool) []configNodeView {
 	subscriptionNames := s.subscriptionDisplayNames()
 	statusIndex := s.runtimeNodeStatusIndex()
 	upstreamSummary := s.upstreamSummaries()
 
 	views := make([]configNodeView, 0, len(nodes))
 	for _, node := range nodes {
-		view := configNodeView{NodeConfig: node, ID: node.StateID(), UpstreamSummary: upstreamSummary(node, false)}
+		view := configNodeView{
+			NodeConfig: node, ID: node.StateID(), UpstreamSummary: upstreamSummary(node, false),
+			EffectivePriority: s.nodeSchedulingPriority(node, globalScope),
+		}
 		if node.Source == config.NodeSourceSubscription {
 			view.SubscriptionName = subscriptionNames[strings.TrimSpace(node.SubscriptionURL)]
 			if view.SubscriptionName == "" {
@@ -4774,7 +4961,7 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureNodeManager(w) {
 		return
 	}
-	globalScope := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")
+	globalScope := !s.hasProjectScope() || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")
 
 	switch r.Method {
 	case http.MethodGet:
@@ -4783,7 +4970,7 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 			sharedLock.RLock()
 			nodes := append([]config.NodeConfig(nil), s.sharedCfg.Nodes...)
 			sharedLock.RUnlock()
-			writeJSON(w, map[string]any{"nodes": s.configNodeViews(nodes)})
+			writeJSON(w, map[string]any{"nodes": s.configNodeViews(nodes, true)})
 			return
 		}
 		nodes, err := s.nodeMgr.ListConfigNodes(r.Context())
@@ -4791,7 +4978,7 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 			s.respondNodeError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"nodes": s.configNodeViews(nodes)})
+		writeJSON(w, map[string]any{"nodes": s.configNodeViews(nodes, false)})
 	case http.MethodPost:
 		if !s.ensureSharedSourceOwner(w) {
 			return
@@ -4824,6 +5011,8 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 		s.routingMu.Lock()
 		defer s.routingMu.Unlock()
 		draft := payload.toConfig()
+		requestedPriority := payload.Priority
+		draft.Priority = 0
 		if payload.Upstream != nil && s.isSharedConfigNode(draft) {
 			s.respondNodeError(w, fmt.Errorf("%w: 此节点地址已存在，请编辑已有节点的前置代理", ErrNodeConflict))
 			return
@@ -4832,6 +5021,16 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.respondNodeError(w, err)
 			return
+		}
+		priorityProjects := append([]string(nil), payload.ProjectIDs...)
+		if len(priorityProjects) == 0 && s.hasProjectScope() {
+			priorityProjects = []string{s.projectID}
+		}
+		if requestedPriority != nil && *requestedPriority > 0 && s.projects != nil {
+			if err := s.projects.ApplySharedNodePriorities([]string{node.StateID()}, *requestedPriority, false, priorityProjects); err != nil {
+				s.respondNodeError(w, err)
+				return
+			}
 		}
 		if err := s.configureAddedNodes(r.Context(), []config.NodeConfig{node}, nodeInclude, nodeExclude, payload.Upstream); err != nil {
 			s.respondNodeError(w, err)
@@ -4942,6 +5141,18 @@ func (s *Server) handleConfigNodes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response := map[string]any{"scope": "global", "deleted_count": deleted}
+		globalReferences := make(map[string]string, len(oldIDs))
+		for _, nodeID := range oldIDs {
+			globalReferences[nodeID] = ""
+		}
+		if priorityErr := s.rewriteGlobalNodePriorityOverrides(globalReferences); priorityErr != nil {
+			response["priority_warning"] = priorityErr.Error()
+		}
+		if s.projects != nil {
+			if priorityErr := s.projects.PruneSharedNodePriorityOverrides(oldIDs); priorityErr != nil {
+				response["project_priority_warning"] = priorityErr.Error()
+			}
+		}
 		s.reloadAfterNodeChange(r.Context(), response, fmt.Sprintf("已删除 %d 个节点并重载生效", deleted))
 		writeJSON(w, response)
 	default:
@@ -4970,6 +5181,8 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			s.respondNodeError(w, err)
 			return
 		}
+		globalScope := !s.hasProjectScope() || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")
+		effectivePriority, inheritedPriority, nodeOverrideSet := s.nodePriorityDetails(*target, globalScope)
 		shared := s.projects != nil && s.isSharedConfigNode(*target)
 		projectIDs := []string{}
 		if shared && s.projects != nil {
@@ -4994,19 +5207,23 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeJSON(w, map[string]any{
-			"subscription_upstreams": inherited,
-			"node":                   target,
-			"project_ids":            projectIDs,
-			"shared":                 shared,
+			"subscription_upstreams":     inherited,
+			"node":                       target,
+			"effective_priority":         effectivePriority,
+			"inherited_priority":         inheritedPriority,
+			"node_priority_override_set": nodeOverrideSet,
+			"project_ids":                projectIDs,
+			"shared":                     shared,
 		})
 	case http.MethodPut:
 		if !s.ensureSharedSourceOwner(w) {
 			return
 		}
+		globalScope := !s.hasProjectScope() || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")
 		if s.enqueueAsyncMutation(w, r, TaskSpec{
 			Kind:      "node.update",
-			Scope:     map[bool]string{true: "global", false: "project"}[strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")],
-			Resource:  map[bool]string{true: "", false: "project:" + s.projectID}[strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "global")],
+			Scope:     map[bool]string{true: "global", false: "project"}[globalScope],
+			Resource:  map[bool]string{true: "", false: "project:" + s.projectID}[globalScope],
 			Exclusive: true,
 			Message:   "正在更新节点",
 		}, (*Server).handleConfigNodeItem) {
@@ -5016,6 +5233,11 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(w, map[string]any{"error": "请求格式错误"})
+			return
+		}
+		if payload.Priority != nil && *payload.Priority < 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"error": "节点优先级不能小于 0"})
 			return
 		}
 		// Scope is optional on update for backward compatibility; the WebUI
@@ -5036,9 +5258,17 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 		// the node's stable identity in the shared catalog.
 		previousShared := previous != nil && s.isSharedConfigNode(*previous)
 		draft := payload.toConfig()
+		priorityOverrideEdit := !globalScope && previous != nil && (payload.Priority != nil || payload.InheritPriority) &&
+			(previous.Source == config.NodeSourceSubscription || (previousShared && !globalScope))
 		var oldIDs []string
 		if previous != nil {
 			draft.Source, draft.SubscriptionURL = previous.Source, previous.SubscriptionURL
+			if globalScope {
+				draft.Priority = 0
+			}
+			if priorityOverrideEdit || payload.Priority == nil {
+				draft.Priority = previous.Priority
+			}
 			if previous.NodeKey() == draft.NodeKey() {
 				draft.StateKey = previous.StateKey
 			}
@@ -5055,7 +5285,12 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			payload.Upstream.Kind = "node"
 			payload.Upstream.NodeIDs = oldIDs
 		}
+		priorityOnlyEdit := priorityOverrideEdit && previous.Name == draft.Name && previous.URI == draft.URI && payload.Upstream == nil
 		err = s.changeNodeWithUpstreams(r.Context(), oldIDs, &draft, payload.Upstream, func() error {
+			if priorityOnlyEdit {
+				node = *previous
+				return nil
+			}
 			if previous != nil && previous.Name == draft.Name && previous.URI == draft.URI && payload.Upstream != nil && !previousShared {
 				node = *previous
 				return nil
@@ -5069,6 +5304,25 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response := map[string]any{"node": node}
+		if priorityOverrideEdit {
+			priorityProjects := append([]string(nil), payload.ProjectIDs...)
+			if len(priorityProjects) == 0 && s.hasProjectScope() {
+				priorityProjects = []string{s.projectID}
+			}
+			priority := 0
+			if payload.Priority != nil {
+				priority = *payload.Priority
+			}
+			var priorityErr error
+			if s.projects != nil && len(priorityProjects) > 0 {
+				priorityErr = s.projects.ApplySharedNodePriorities([]string{node.StateID()}, priority, payload.InheritPriority, priorityProjects)
+			} else {
+				priorityErr = s.saveNodePriorityOverride(previous.StateID(), node.StateID(), payload.Priority, payload.InheritPriority, globalScope)
+			}
+			if priorityErr != nil {
+				response["priority_warning"] = priorityErr.Error()
+			}
+		}
 		if applyMembership && (previous == nil || previousShared) {
 			if err := s.projects.ApplySharedNodeMembership(node.StateID(), nodeInclude, nodeExclude); err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -5078,13 +5332,19 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
-			// A URI change derives a new stable identity; drop the exclusions
-			// recorded for the old one so they cannot resurface later.
-			if previous != nil && previous.StateID() != node.StateID() {
-				if err := s.projects.PruneSharedNodeMemberships([]string{previous.StateID()}); err != nil {
-					s.logger.Printf("清理旧节点关联失败 node=%s: %v", previous.Name, err)
-					response["scope_warning"] = "旧节点关联清理失败: " + err.Error()
-				}
+		}
+		// A URI change derives a new stable identity. Migrate priority overrides
+		// and drop old exclusions so neither setting becomes stale.
+		if previousShared && previous != nil && previous.StateID() != node.StateID() {
+			if priorityErr := s.rewriteGlobalNodePriorityOverrides(map[string]string{previous.StateID(): node.StateID()}); priorityErr != nil {
+				response["priority_warning"] = priorityErr.Error()
+			}
+			if priorityErr := s.projects.RewriteSharedNodePriorityReferences(previous.StateID(), node.StateID()); priorityErr != nil {
+				response["project_priority_warning"] = priorityErr.Error()
+			}
+			if err := s.projects.PruneSharedNodeMemberships([]string{previous.StateID()}); err != nil {
+				s.logger.Printf("清理旧节点关联失败 node=%s: %v", previous.Name, err)
+				response["scope_warning"] = "旧节点关联清理失败: " + err.Error()
 			}
 		}
 		s.reloadAfterNodeChange(r.Context(), response, "节点已更新并重载生效")
@@ -5160,6 +5420,16 @@ func (s *Server) handleConfigNodeItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response := map[string]any{}
+		if len(oldIDs) > 0 {
+			if priorityErr := s.rewriteGlobalNodePriorityOverrides(map[string]string{oldIDs[0]: ""}); priorityErr != nil {
+				response["priority_warning"] = priorityErr.Error()
+			}
+		}
+		if len(oldIDs) > 0 && s.projects != nil {
+			if priorityErr := s.projects.RewriteSharedNodePriorityReferences(oldIDs[0], ""); priorityErr != nil {
+				response["project_priority_warning"] = priorityErr.Error()
+			}
+		}
 		s.reloadAfterNodeChange(r.Context(), response, "节点已删除并重载生效")
 		writeJSON(w, response)
 	default:
@@ -5218,6 +5488,7 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 		Content     string            `json:"content"`
 		Filename    string            `json:"filename,omitempty"`
 		SummaryOnly bool              `json:"summary_only,omitempty"`
+		Priority    *int              `json:"priority,omitempty"`
 		ProjectIDs  []string          `json:"project_ids,omitempty"`
 		Upstream    *UpstreamMutation `json:"upstream,omitempty"`
 	}
@@ -5253,6 +5524,17 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"error": err.Error()})
 		return
 	}
+	requestedPriority := req.Priority
+	if req.Priority != nil {
+		if *req.Priority < 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"error": "节点优先级不能小于 0"})
+			return
+		}
+		for i := range nodes {
+			nodes[i].Priority = 0
+		}
+	}
 	ReportNodeImportProgress(r.Context(), 0, len(nodes), 0)
 	s.routingMu.Lock()
 	defer s.routingMu.Unlock()
@@ -5260,6 +5542,20 @@ func (s *Server) handleNodeImport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.respondNodeError(w, err)
 		return
+	}
+	priorityProjects := append([]string(nil), req.ProjectIDs...)
+	if len(priorityProjects) == 0 && s.hasProjectScope() {
+		priorityProjects = []string{s.projectID}
+	}
+	if requestedPriority != nil && *requestedPriority > 0 && s.projects != nil {
+		ids := make([]string, 0, len(added))
+		for _, node := range added {
+			ids = append(ids, node.StateID())
+		}
+		if err := s.projects.ApplySharedNodePriorities(ids, *requestedPriority, false, priorityProjects); err != nil {
+			s.respondNodeError(w, err)
+			return
+		}
 	}
 	response := map[string]any{
 		"parsed":  len(nodes),

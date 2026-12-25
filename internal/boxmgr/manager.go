@@ -1022,6 +1022,9 @@ func (m *Manager) UpdateNode(ctx context.Context, name string, node config.NodeC
 	// Keep subscription ownership when the edit form supplies only the name and URI.
 	normalized.Source = cfg.Nodes[idx].Source
 	normalized.SubscriptionURL = cfg.Nodes[idx].SubscriptionURL
+	if normalized.Source != config.NodeSourceInline {
+		normalized.Priority = cfg.Nodes[idx].Priority
+	}
 	if normalized.NodeKey() == cfg.Nodes[idx].NodeKey() {
 		normalized.StateKey = cfg.Nodes[idx].StateKey
 	}
@@ -1443,6 +1446,9 @@ func (m *Manager) prepareNodeLocked(node config.NodeConfig, currentName string) 
 
 	if node.URI == "" {
 		return config.NodeConfig{}, fmt.Errorf("%w: URI 不能为空", monitor.ErrInvalidNode)
+	}
+	if node.Priority < 0 {
+		return config.NodeConfig{}, fmt.Errorf("%w: 节点优先级不能小于 0", monitor.ErrInvalidNode)
 	}
 
 	// Extract name from URI if not provided

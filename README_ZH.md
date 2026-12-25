@@ -165,7 +165,7 @@ sticky:
 
 - 配置了 `subscriptions` 时：
   - 项目启动时读取本地缓存，并应用停机期间的全局更新结果
-  - 通过 WebUI 的“更新”按钮或刷新 API 手动抓取订阅。为 URL 开启 `subscription_updates.<URL>.enabled` 后，全局目录按该订阅的 `interval` 定时抓取
+  - 通过 WebUI 的“更新”按钮或刷新 API 手动抓取订阅。为 URL 开启 `subscription_updates.<URL>.enabled` 后，全局目录按该订阅的 `interval` 定时抓取。订阅 `priority` 默认 `0`，作为全局默认值。项目可用 `subscription_priority_overrides` 按 URL 覆盖，节点配置页面可按稳定节点 ID 单独覆盖订阅节点优先级。优先级依次采用单节点覆盖、项目订阅覆盖、全局订阅优先级。手动节点默认 `0`，项目节点来源可用 `node_priority_overrides` 设置项目级单节点覆盖。`pool.mode: success` 每级增加 `0.01` 调度分；其他模式优先使用最高优先级的可用节点，再按该模式分配同级节点
   - `nodes_file` 作为手动/定时订阅更新后的节点写入路径
   - 可通过 `subscription_refresh.fetch_concurrency` 调整订阅抓取并发数（默认 16，最大 32）
 - **订阅开关的两级作用域**：
@@ -206,8 +206,8 @@ sticky:
 - `GET|PATCH|DELETE /api/projects/{project_id}`（删除时可传 `?delete_data=true` 同时删除标准项目目录；省略或传 `false` 时保留；共享配置始终保留）
 - `POST /api/projects/{project_id}/start|stop|reload`
 - `/api/projects/{project_id}/...`（项目级状态、探测、黑名单、设置、流量和日志接口）
-- `GET|POST|PUT|DELETE /api/nodes/config[...]`（共享节点定义；任一项目的写操作都落到 `shared.yaml`）
-- `GET|POST|PUT|PATCH|DELETE /api/subscriptions`（共享订阅定义；添加／编辑支持 `auto_update` 和 `refresh_interval`，默认关闭自动更新、间隔 `24h`；`PATCH` 用于开启/关闭订阅，`scope: "global"` 关闭所有项目，`scope: "project"` 只关闭当前项目）
+- `GET|POST|PUT|DELETE /api/nodes/config[...]`（共享节点定义；添加／编辑支持节点 `priority`，手动节点默认 `0`；订阅节点优先级按稳定节点 ID 保存覆盖；任一项目的写操作都落到 `shared.yaml`）
+- `GET|POST|PUT|PATCH|DELETE /api/subscriptions`（共享订阅定义；添加／编辑支持 `auto_update`、`refresh_interval` 和 `priority`，优先级默认 `0`；`PATCH` 用于开启/关闭订阅，`scope: "global"` 关闭所有项目，`scope: "project"` 只关闭当前项目）
 - `GET|PUT /api/system/settings`（全局管理面板和日志配置）
 - `GET|PUT /api/settings`（当前项目运行配置的兼容 API）
 - `GET /api/nodes`

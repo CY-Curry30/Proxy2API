@@ -90,6 +90,7 @@ func (s *Server) annotateSuccessMetrics(nodes []Snapshot, now time.Time) {
 		} else {
 			score = successrate.Score(effective[i].successes, effective[i].attempts, prior, float64(strength))
 		}
+		score = successrate.AdjustScoreForPriority(score, nodes[i].Priority)
 		points := score * 100
 		metrics.SchedulerScore = &points
 	}

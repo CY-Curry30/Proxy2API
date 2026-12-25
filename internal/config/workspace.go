@@ -532,6 +532,7 @@ func NewSharedConfig(path string, source *Config) *Config {
 		shared.Nodes[idx].Port = 0
 		shared.Nodes[idx].Username = ""
 		shared.Nodes[idx].Password = ""
+		shared.Nodes[idx].Priority = 0
 	}
 	shared.NodesFile = source.NodesFile
 	shared.Subscriptions = append([]string(nil), source.Subscriptions...)
